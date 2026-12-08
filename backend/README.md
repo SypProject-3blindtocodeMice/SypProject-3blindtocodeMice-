@@ -11,6 +11,50 @@ dotnet test backend/FurnaView.Api.Tests/FurnaView.Api.Tests.csproj
 Run these commands from the repository root. Run `npm run dev` in `frontend/`;
 Vite proxies `/api` to the local backend on port 5080.
 
+## Development database
+
+FurnaView uses SQLite with Entity Framework Core (EF Core) for project storage.
+SQLite is a local database file, so teammates can apply the same schema changes
+without running a separate database server or sharing credentials. SQLite is public
+domain; EF Core and the `dotnet-ef` tool use the MIT license.
+
+From the repository root, using the .NET 10 SDK or newer:
+
+```sh
+dotnet tool restore
+dotnet ef database update --project backend/FurnaView.Api -- --environment Development
+```
+
+The command creates `backend/FurnaView.Api/furnaview.dev.db` if missing and
+applies migrations (versioned database schema changes) that have not yet been
+applied. Run it again after pulling new migrations. For now it creates only EF
+Core's migration bookkeeping, so `No migrations were found` is expected until
+#80 adds the first project tables. The API does not create or migrate databases
+at startup, and the wall endpoints still use in-memory storage.
+
+The Development default lives in `FurnaView.Api/appsettings.Development.json`.
+Override it with the `ConnectionStrings__ProjectDatabase` environment variable
+or pass a one-off value:
+
+```sh
+dotnet ef database update --project backend/FurnaView.Api -- --environment Development "--ConnectionStrings:ProjectDatabase=Data Source=furnaview.scratch.db;Foreign Keys=True"
+```
+
+Relative file paths resolve from the API content root. For a database outside
+the checkout, use an absolute path in an existing writable directory. `.db` files
+and their WAL sidecar files are ignored by Git. Do not commit credentials.
+
+**Tests:** Run `dotnet test backend/FurnaView.Api.Tests/FurnaView.Api.Tests.csproj`
+from the repository root. No developer database setup is required: the database
+setup test provisions its own temporary file and removes it afterward.
+
+**Hosting later:** A small pilot can run one backend instance with its database
+on a persistent local disk and regular backups. Keep the database outside the
+public web root. SQLite allows one writer at a time; if multiple backend
+instances need to share saved projects, reassess with PostgreSQL rather than
+sharing the SQLite file over a network drive. This change does not configure a
+deployment.
+
 ## Wall contract
 
 `GET /api/walls`, `GET /api/walls/{id}`, `POST /api/walls`, and
