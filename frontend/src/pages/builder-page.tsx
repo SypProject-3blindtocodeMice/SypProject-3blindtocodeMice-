@@ -5,7 +5,7 @@ import { clearWalls, connectWalls, createWall, createWallDraft, deleteWall, getW
 import { connectedEndpoints, defaultWallDimensions, moveWall, parseWallDimension, parseWallDimensions, snapCandidates, tipWall, turnWall, wallEndpoints, type Point2, type Wall } from '../model/wall'
 import { dimensionArrows, emptyDraft, placePoint, stepDraftDimension, type DimensionArrow, type WallDraft } from '../model/wall-draft'
 import { canRedo, canUndo, emptyHistory, record, redo, undo, type History } from '../model/history'
-import { remapSelectedId, restoreWalls, sameWalls, updateAliases, type WallIdAliases, type WallSnapshot } from '../model/wall-history'
+import { remapSelectedId, restoreWalls, sameWalls, updateAliases, RestoreError,type WallIdAliases, type WallSnapshot } from '../model/wall-history'
 import { Scene } from '../viewer3d/Scene'
 import { camera, type ViewMode } from '../viewer3d/sceneConfig'
 import ControlsHelp from '../components/builder/controls-help'
@@ -377,27 +377,43 @@ export default function BuilderPage() {
     })
   }
 
+  // Shows walls that were re-created from `snapshot` and keeps the selection and ID map in sync.
+  function applyRestored(snapshot: WallSnapshot, restored: Wall[]) {
+    const aliases = aliasesRef.current
+    setSelectedWallId((current) => remapSelectedId(current, snapshot, restored, aliases))
+    aliasesRef.current = updateAliases(aliases, snapshot, restored)
+    setWalls(restored)
+    setConnection(emptyConnection)
+  }
+
   function travel(direction: 'undo' | 'redo') {
     if (historyBlocked || pendingRef.current) return
     const result = direction === 'undo' ? undo(history) : redo(history)
     if (!result) return
     const target = direction === 'undo' ? result.entry.before : result.entry.after
+    const current = wallsRef.current
+    const button = direction === 'undo' ? 'Undo' : 'Redo'
     return runWallEdit(`Could not ${direction} "${result.entry.label}"`, async (workspace) => {
       try {
         const restored = await restoreWalls(target, {
           clearWalls: () => clearWalls(workspace),
           createWallDraft: (requests) => createWallDraft(workspace, requests),
+        }, {
+          current,
+          shouldRetry: (e) => !(e instanceof ApiError && e.code === 'workspace_unavailable'),
         })
-        const aliases = aliasesRef.current
-        setSelectedWallId((current) => remapSelectedId(current, target, restored, aliases))
-        aliasesRef.current = updateAliases(aliases, target, restored)
-        setWalls(restored)
-        setConnection(emptyConnection)
+        applyRestored(target, restored)
         setHistory(result.history)
         setDirty(true)
       } catch (e) {
+        if (e instanceof RestoreError && e.rolledBack) {
+          applyRestored(current, e.rolledBack)
+          throw new Error(`${e.message}. Your walls were left as they were. Press ${button} to try again.`)
+        }
         try { setWalls(await getWalls(workspace)) } catch { /* Keep the original error visible. */ }
-        throw e
+        const cause = e instanceof RestoreError ? e.cause : e
+        if (!(e instanceof RestoreError) || (cause instanceof ApiError && cause.code === 'workspace_unavailable')) throw cause
+        throw new Error(`${e.message}. Some walls may be missing. Press ${button} again to retry.`)
       }
     })
   }

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { latestId, remapSelectedId, restoreWalls, sameWalls, toDraftRequests, updateAliases } from '../src/model/wall-history.ts'
+import { latestId, remapSelectedId, RestoreError, restoreWalls, sameWalls, toDraftRequests, updateAliases } from '../src/model/wall-history.ts'
 
 const wall = (id, start, end, startAnchorId, endAnchorId, extra = {}) => ({
   id, name: `Wall ${id}`, start, end, height: 2.5, thickness: 0.15, tiltDegrees: 0, startAnchorId, endAnchorId,
@@ -55,16 +55,58 @@ test('restoring an empty snapshot only clears', async () => {
   assert.deepEqual(api.calls, ['clear'])
 })
 
-test('restoring retries the draft once if it fails', async () => {
-  const api = fakeApi()
+// Makes the next `count` draft requests fail with `error`.
+function failDrafts(api, count, error = new Error('network')) {
   const real = api.createWallDraft
-  let failures = 1
   api.createWallDraft = async (requests) => {
-    if (failures-- > 0) { api.calls.push('fail'); throw new Error('network') }
+    if (count-- > 0) { api.calls.push('fail'); throw error }
     return real(requests)
   }
-  assert.equal((await restoreWalls([a], api)).length, 1)
+  return api
+}
+const fast = { retryDelayMs: 0 }
+
+test('restoring retries the draft once if it fails', async () => {
+  const api = failDrafts(fakeApi(), 1)
+  assert.equal((await restoreWalls([a], api, fast)).length, 1)
   assert.deepEqual(api.calls, ['clear', 'fail', 'draft'])
+})
+
+test('if clearing fails, nothing else is sent and the error is passed on', async () => {
+  const api = fakeApi()
+  api.clearWalls = async () => { api.calls.push('clear-fail'); throw new Error('offline') }
+  await assert.rejects(restoreWalls([a], api, { ...fast, current: [b] }), /offline/)
+  assert.deepEqual(api.calls, ['clear-fail'])
+})
+
+test('if restoring fails twice, the current walls are put back', async () => {
+  const api = failDrafts(fakeApi(), 2)
+  const error = await restoreWalls([a], api, { ...fast, current: [a, b] }).catch((e) => e)
+  assert.ok(error instanceof RestoreError)
+  assert.equal(error.message, 'network')
+  assert.ok(sameWalls(error.rolledBack, [a, b]))
+  assert.deepEqual(api.calls, ['clear', 'fail', 'fail', 'draft'])
+})
+
+test('putting back an empty wall list counts as a successful rollback', async () => {
+  const api = failDrafts(fakeApi(), 2)
+  const error = await restoreWalls([a], api, { ...fast, current: [] }).catch((e) => e)
+  assert.deepEqual(error.rolledBack, [])
+})
+
+test('if putting the walls back fails too, rolledBack is null', async () => {
+  const api = failDrafts(fakeApi(), 4)
+  const error = await restoreWalls([a], api, { ...fast, current: [b] }).catch((e) => e)
+  assert.ok(error instanceof RestoreError)
+  assert.equal(error.rolledBack, null)
+})
+
+test('errors that cannot be fixed by trying again are not retried', async () => {
+  const expired = new Error('workspace expired')
+  const api = failDrafts(fakeApi(), 1, expired)
+  const error = await restoreWalls([a], api, { ...fast, shouldRetry: (e) => e !== expired }).catch((e) => e)
+  assert.equal(error.cause, expired)
+  assert.deepEqual(api.calls, ['clear', 'fail'])
 })
 
 test('the selected wall is found again after its ID changed', async () => {
@@ -77,14 +119,12 @@ test('the selected wall is found again after its ID changed', async () => {
 test('the selected wall survives undo followed by redo', async () => {
   const api = fakeApi()
   const before = [a, b]
-  const after = [a, { ...b, height: 3 }] // "edit wall b"
-  // Undo: restore "before". Wall b gets a new ID.
-  // Same order as builder-page: first find the selection, then update the aliases.
+  const after = [a, { ...b, height: 3 }]
+
   const undone = await restoreWalls(before, api)
   const selected = remapSelectedId('b', before, undone, new Map())
   let aliases = updateAliases(new Map(), before, undone)
   assert.equal(selected, undone[1].id)
-  // Redo: restore "after". Its snapshot still says "b", but the selection is the new ID.
   const redone = await restoreWalls(after, api)
   assert.equal(remapSelectedId(selected, after, redone, aliases), redone[1].id)
   aliases = updateAliases(aliases, after, redone)
