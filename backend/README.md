@@ -27,10 +27,17 @@ dotnet ef database update --project backend/FurnaView.Api -- --environment Devel
 
 The command creates `backend/FurnaView.Api/furnaview.dev.db` if missing and
 applies migrations (versioned database schema changes) that have not yet been
-applied. Run it again after pulling new migrations. For now it creates only EF
-Core's migration bookkeeping, so `No migrations were found` is expected until
-#80 adds the first project tables. The API does not create or migrate databases
-at startup, and the wall endpoints still use in-memory storage.
+applied. Run it again after pulling new migrations. The initial migration creates
+`Projects`, `Anchors`, and `Walls`. Projects store a name and a saved revision
+(starting at 1). Each straight wall stores its dimensions, tilt, and ordered
+endpoint IDs. A shared anchor stores its coordinates once per project, and the
+database rejects endpoints that are missing or belong to another project.
+The [model schema](../docs/MODEL_SCHEMA.md#what-goes-into-sprint-3-storage)
+explains why this migration omits storeys, rooms, openings, polygon walls, and
+derived meshes.
+
+The API does not create or migrate databases at startup, and the wall endpoints
+still use in-memory storage. Save/Open is separate from this migration.
 
 The Development default lives in `FurnaView.Api/appsettings.Development.json`.
 Override it with the `ConnectionStrings__ProjectDatabase` environment variable
@@ -45,8 +52,8 @@ the checkout, use an absolute path in an existing writable directory. `.db` file
 and their WAL sidecar files are ignored by Git. Do not commit credentials.
 
 **Tests:** Run `dotnet test backend/FurnaView.Api.Tests/FurnaView.Api.Tests.csproj`
-from the repository root. No developer database setup is required: the database
-setup test provisions its own temporary file and removes it afterward.
+from the repository root. No developer database setup is required: the tests
+apply migrations to their own temporary file or in-memory SQLite database.
 
 **Hosting later:** A small pilot can run one backend instance with its database
 on a persistent local disk and regular backups. Keep the database outside the
