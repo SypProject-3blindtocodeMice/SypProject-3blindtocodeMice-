@@ -18,4 +18,8 @@
   <ItemGroup>
     <ProjectReference Include="..\FurnaView.Api\FurnaView.Api.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\samples\fixtures\two-room.json" Link="Fixtures\two-room.json"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

@@ -1,0 +1,87 @@
+{
+  "id": "807f810b-cd41-47e0-8957-000000000001",
+  "name": "Two-room plan",
+  "floors": [
+    { "id": "807f810b-cd41-47e0-8957-000000000002", "name": "Ground", "elevation": 0 }
+  ],
+  "anchors": [
+    { "id": "807f810b-cd41-47e0-8957-000000000003", "floorId": "807f810b-cd41-47e0-8957-000000000002", "x": 0, "z": 0 },
+    { "id": "807f810b-cd41-47e0-8957-000000000004", "floorId": "807f810b-cd41-47e0-8957-000000000002", "x": 3, "z": 0 },
+    { "id": "807f810b-cd41-47e0-8957-000000000005", "floorId": "807f810b-cd41-47e0-8957-000000000002", "x": 6, "z": 0 },
+    { "id": "807f810b-cd41-47e0-8957-000000000006", "floorId": "807f810b-cd41-47e0-8957-000000000002", "x": 6, "z": 4 },
+    { "id": "807f810b-cd41-47e0-8957-000000000007", "floorId": "807f810b-cd41-47e0-8957-000000000002", "x": 3, "z": 4 },
+    { "id": "807f810b-cd41-47e0-8957-000000000008", "floorId": "807f810b-cd41-47e0-8957-000000000002", "x": 0, "z": 4 }
+  ],
+  "walls": [
+    {
+      "id": "807f810b-cd41-47e0-8957-000000000009", "floorId": "807f810b-cd41-47e0-8957-000000000002",
+      "name": "West room south wall", "kind": "straight",
+      "startAnchorId": "807f810b-cd41-47e0-8957-000000000003", "endAnchorId": "807f810b-cd41-47e0-8957-000000000004",
+      "height": 2.5, "thickness": 0.15, "tiltDegrees": 0
+    },
+    {
+      "id": "807f810b-cd41-47e0-8957-000000000010", "floorId": "807f810b-cd41-47e0-8957-000000000002",
+      "name": "East room south wall", "kind": "straight",
+      "startAnchorId": "807f810b-cd41-47e0-8957-000000000004", "endAnchorId": "807f810b-cd41-47e0-8957-000000000005",
+      "height": 2.5, "thickness": 0.15, "tiltDegrees": 0
+    },
+    {
+      "id": "807f810b-cd41-47e0-8957-000000000011", "floorId": "807f810b-cd41-47e0-8957-000000000002",
+      "name": "East outer wall", "kind": "straight",
+      "startAnchorId": "807f810b-cd41-47e0-8957-000000000005", "endAnchorId": "807f810b-cd41-47e0-8957-000000000006",
+      "height": 2.5, "thickness": 0.15, "tiltDegrees": 0
+    },
+    {
+      "id": "807f810b-cd41-47e0-8957-000000000012", "floorId": "807f810b-cd41-47e0-8957-000000000002",
+      "name": "East room north wall", "kind": "straight",
+      "startAnchorId": "807f810b-cd41-47e0-8957-000000000006", "endAnchorId": "807f810b-cd41-47e0-8957-000000000007",
+      "height": 2.5, "thickness": 0.15, "tiltDegrees": 0
+    },
+    {
+      "id": "807f810b-cd41-47e0-8957-000000000013", "floorId": "807f810b-cd41-47e0-8957-000000000002",
+      "name": "West room north wall", "kind": "straight",
+      "startAnchorId": "807f810b-cd41-47e0-8957-000000000007", "endAnchorId": "807f810b-cd41-47e0-8957-000000000008",
+      "height": 2.5, "thickness": 0.15, "tiltDegrees": 0
+    },
+    {
+      "id": "807f810b-cd41-47e0-8957-000000000014", "floorId": "807f810b-cd41-47e0-8957-000000000002",
+      "name": "West outer wall", "kind": "straight",
+      "startAnchorId": "807f810b-cd41-47e0-8957-000000000008", "endAnchorId": "807f810b-cd41-47e0-8957-000000000003",
+      "height": 2.5, "thickness": 0.15, "tiltDegrees": 0
+    },
+    {
+      "id": "807f810b-cd41-47e0-8957-000000000015", "floorId": "807f810b-cd41-47e0-8957-000000000002",
+      "name": "Shared partition", "kind": "straight",
+      "startAnchorId": "807f810b-cd41-47e0-8957-000000000004", "endAnchorId": "807f810b-cd41-47e0-8957-000000000007",
+      "height": 2.5, "thickness": 0.15, "tiltDegrees": 0
+    }
+  ],
+  "rooms": [
+    {
+      "id": "807f810b-cd41-47e0-8957-000000000016", "floorId": "807f810b-cd41-47e0-8957-000000000002",
+      "name": "West room", "clearHeight": 2.5,
+      "boundary": [
+        { "wallId": "807f810b-cd41-47e0-8957-000000000009", "direction": "forward" },
+        { "wallId": "807f810b-cd41-47e0-8957-000000000015", "direction": "forward" },
+        { "wallId": "807f810b-cd41-47e0-8957-000000000013", "direction": "forward" },
+        { "wallId": "807f810b-cd41-47e0-8957-000000000014", "direction": "forward" }
+      ]
+    },
+    {
+      "id": "807f810b-cd41-47e0-8957-000000000017", "floorId": "807f810b-cd41-47e0-8957-000000000002",
+      "name": "East room", "clearHeight": 2.5,
+      "boundary": [
+        { "wallId": "807f810b-cd41-47e0-8957-000000000010", "direction": "forward" },
+        { "wallId": "807f810b-cd41-47e0-8957-000000000011", "direction": "forward" },
+        { "wallId": "807f810b-cd41-47e0-8957-000000000012", "direction": "forward" },
+        { "wallId": "807f810b-cd41-47e0-8957-000000000015", "direction": "reverse" }
+      ]
+    }
+  ],
+  "openings": [
+    {
+      "id": "807f810b-cd41-47e0-8957-000000000018", "hostWallId": "807f810b-cd41-47e0-8957-000000000015",
+      "kind": "door", "offset": 1.55, "width": 0.9, "height": 2.05, "sillHeight": 0
+    }
+  ]
+}
