@@ -4,6 +4,8 @@ import { ApiError, createWorkspace, getProjects, openProject, saveNewProject, sa
 import { clearWalls, connectWalls, createWall, createWallDraft, deleteWall, getWalls, updateWall } from '../api/walls'
 import { connectedEndpoints, defaultWallDimensions, moveWall, parseWallDimension, parseWallDimensions, snapCandidates, tipWall, turnWall, wallEndpoints, type Point2, type Wall } from '../model/wall'
 import { dimensionArrows, emptyDraft, placePoint, stepDraftDimension, type DimensionArrow, type WallDraft } from '../model/wall-draft'
+import { canRedo, canUndo, emptyHistory, record, redo, undo, type History } from '../model/history'
+import { remapSelectedId, restoreWalls, sameWalls, updateAliases, type WallIdAliases, type WallSnapshot } from '../model/wall-history'
 import { Scene } from '../viewer3d/Scene'
 import { camera, type ViewMode } from '../viewer3d/sceneConfig'
 import ControlsHelp from '../components/builder/controls-help'
@@ -65,6 +67,8 @@ export default function BuilderPage() {
   const [connection, setConnection] = useState<{ endpoint: 'start' | 'end'; targetWallId: string; targetEndpoint: 'start' | 'end' }>(emptyConnection)
   // UI-only state for the new layout (does not affect wall logic)
   const [panelOpen, setPanelOpen] = useState(true)
+  const [history, setHistory] = useState<History<WallSnapshot>>(emptyHistory)
+  const aliasesRef = useRef<WallIdAliases>(new Map())
   const selectedWall = walls.find((wall) => wall.id === selectedWallId) ?? null
   const drawing = draft !== null
   const draftDimensions = parseWallDimensions(draftDimensionFields)
@@ -73,6 +77,12 @@ export default function BuilderPage() {
   const editorBlocked = !workspaceId || Boolean(projectBusy)
   const projectBlocked = Boolean(projectBusy) || wallBusy || keyboardEdit
   const canClear = !editorBlocked && !wallBusy && !keyboardEdit && (walls.length > 0 || drawing)
+  const historyBlocked = editorBlocked || wallBusy || keyboardEdit || drawing
+  const modKey = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'
+  const nextUndo = history.past.at(-1)?.label
+  const nextRedo = history.future.at(-1)?.label
+  const undoTitle = nextUndo ? `Undo ${nextUndo} (${modKey}+Z)` : 'Nothing to undo'
+  const redoTitle = nextRedo ? `Redo ${nextRedo} (${modKey}+Y)` : 'Nothing to redo'
 
   useEffect(() => {
     const wall = walls.find((item) => item.id === selectedWallId)
@@ -101,6 +111,11 @@ export default function BuilderPage() {
     return () => { active = false }
   }, [reportError])
 
+  const remember = useCallback((label: string, before: WallSnapshot, after: WallSnapshot, group?: string) => {
+    if (sameWalls(before, after)) return
+    setHistory((current) => record(current, { label, before, after, group, time: Date.now() }))
+  }, [])
+
   // Start synchronously so Save/Open cannot race an edit whose response has not arrived.
   const runWallEdit = useCallback(async (label: string, action: (id: string) => Promise<void>) => {
     if (!workspaceId || projectBusyRef.current || wallBusyRef.current || pendingRef.current) return
@@ -112,20 +127,25 @@ export default function BuilderPage() {
     finally { wallBusyRef.current = false; setWallBusy(false) }
   }, [reportError, workspaceId])
 
-  const commit = useCallback((id: string, next: Wall, previous?: Wall[]) => runWallEdit('Could not update wall', async (workspace) => {
-    let accepted = false
-    try {
-      const updated = await updateWall(workspace, id, next)
-      accepted = true
-      setDirty(true)
-      setWalls((current) => current.map((wall) => wall.id === id ? updated : wall))
-      setWalls(await getWalls(workspace))
-    } catch (e) {
-      if (!accepted && previous) setWalls(previous)
-      try { setWalls(await getWalls(workspace)) } catch { /* Keep the original update error visible. */ }
-      throw e
-    }
-  }), [runWallEdit])
+  const commit = useCallback((id: string, next: Wall, previous: Wall[] | undefined, label: string, group?: string) => {
+    const before = previous ?? wallsRef.current
+    return runWallEdit('Could not update wall', async (workspace) => {
+      let accepted = false
+      try {
+        const updated = await updateWall(workspace, id, next)
+        accepted = true
+        setDirty(true)
+        setWalls((current) => current.map((wall) => wall.id === id ? updated : wall))
+        const after = await getWalls(workspace)
+        setWalls(after)
+        remember(label, before, after, group)
+      } catch (e) {
+        if (!accepted && previous) setWalls(previous)
+        try { setWalls(await getWalls(workspace)) } catch { /* Keep the original update error visible. */ }
+        throw e
+      }
+    })
+  }, [remember, runWallEdit])
 
   useEffect(() => {
     if (!selectedWallId || editorBlocked || drawing) return
@@ -156,8 +176,7 @@ export default function BuilderPage() {
       if (!final) return
       pendingRef.current = null
       setKeyboardEdit(false)
-      void commit(activeWallId, final.wall, final.previous)
-    }
+      void commit(activeWallId, final.wall, final.previous, `Move ${final.wall.name}`, `move:${activeWallId}`)    }
     function handleKeyUp(event: KeyboardEvent) {
       if (event.key.startsWith('Arrow')) finishKeyboardEdit()
     }
@@ -204,6 +223,7 @@ export default function BuilderPage() {
 
   function finishDrawing() {
     if (!draft?.segments.length) return
+    const before = wallsRef.current
     return runWallEdit('Could not finish drawing', async (workspace) => {
       stopDimensionAdjustment()
       setSavingDraft(true)
@@ -211,6 +231,7 @@ export default function BuilderPage() {
         const placed = await createWallDraft(workspace, draft.segments.map((segment, index) => ({
           ...segment, name: `Wall ${walls.length + index + 1}`,
         })))
+        remember(placed.length === 1 ? `Draw ${placed[0].name}` : `Draw ${placed.length} walls`, before, [...before, ...placed])
         setWalls((current) => [...current, ...placed])
         setDirty(true)
         resetDrawing()
@@ -287,9 +308,11 @@ export default function BuilderPage() {
     event.preventDefault()
     const dimensions = parseWallDimensions(form)
     if (!dimensions) { setError(dimensionError); return }
+    const before = wallsRef.current
     await runWallEdit('Could not add wall', async (workspace) => {
       const wall = await createWall(workspace, { name: form.name, start: { x: Number(form.startX), z: Number(form.startZ) }, end: { x: Number(form.endX), z: Number(form.endZ) }, ...dimensions })
       setWalls((current) => [...current, wall])
+      remember(`Add ${wall.name}`, before, [...before, wall])
       setDirty(true)
       setSelectedWallId(wall.id)
       setForm(emptyForm)
@@ -300,8 +323,12 @@ export default function BuilderPage() {
   async function connect(event: React.FormEvent) {
     event.preventDefault()
     if (!selectedWallId || !connection.targetWallId) return
+    const before = wallsRef.current
+    const name = before.find((wall) => wall.id === selectedWallId)?.name ?? 'wall'
     await runWallEdit('Could not connect walls', async (workspace) => {
-      setWalls(await connectWalls(workspace, selectedWallId, connection))
+      const after = await connectWalls(workspace, selectedWallId, connection)
+      setWalls(after)
+      remember(`Connect ${name}`, before, after)
       setDirty(true)
     })
   }
@@ -312,18 +339,19 @@ export default function BuilderPage() {
     const dimensions = parseWallDimensions(edit)
     if (!dimensions) { setError(dimensionError); return }
     const next = { ...selectedWall, start: { x: Number(edit.startX), z: Number(edit.startZ) }, end: { x: Number(edit.endX), z: Number(edit.endZ) }, ...dimensions }
-    await commit(selectedWall.id, next)
+    await commit(selectedWall.id, next, undefined, `Edit ${selectedWall.name}`)
   }
 
   async function removeSelectedWall() {
     if (!selectedWall || editorBlocked || wallBusyRef.current || pendingRef.current) return
     const { id, name } = selectedWall
-    if (!window.confirm(`Delete "${name}"? This cannot be undone.`)) return
+    const before = wallsRef.current
     await runWallEdit('Could not delete wall', async (workspace) => {
       setDeleting(true)
       try {
         await deleteWall(workspace, id)
         setWalls((current) => current.filter((wall) => wall.id !== id))
+        remember(`Delete ${name}`, before, before.filter((wall) => wall.id !== id))
         setSelectedWallId((current) => current === id ? null : current)
         setConnection((current) => current.targetWallId === id ? { ...current, targetWallId: '' } : current)
         setDirty(true)
@@ -333,19 +361,62 @@ export default function BuilderPage() {
 
   async function clearAll() {
     if (!canClear || wallBusyRef.current || projectBusyRef.current || pendingRef.current) return
-    if (!window.confirm('Clear all placed objects and discard any unfinished drawing? This cannot be undone.')) return
+    if (!window.confirm('Clear all placed objects and discard any unfinished drawing? You can bring the walls back with Undo.')) return
+    const before = wallsRef.current
     await runWallEdit('Could not clear all objects', async (workspace) => {
       setClearing(true)
       try {
         await clearWalls(workspace)
         if (walls.length > 0) setDirty(true)
         setWalls([])
+        remember('Clear all', before, [])
         setSelectedWallId(null)
         setConnection(emptyConnection)
         resetDrawing()
       } finally { setClearing(false) }
     })
   }
+
+  function travel(direction: 'undo' | 'redo') {
+    if (historyBlocked || pendingRef.current) return
+    const result = direction === 'undo' ? undo(history) : redo(history)
+    if (!result) return
+    const target = direction === 'undo' ? result.entry.before : result.entry.after
+    return runWallEdit(`Could not ${direction} "${result.entry.label}"`, async (workspace) => {
+      try {
+        const restored = await restoreWalls(target, {
+          clearWalls: () => clearWalls(workspace),
+          createWallDraft: (requests) => createWallDraft(workspace, requests),
+        })
+        const aliases = aliasesRef.current
+        setSelectedWallId((current) => remapSelectedId(current, target, restored, aliases))
+        aliasesRef.current = updateAliases(aliases, target, restored)
+        setWalls(restored)
+        setConnection(emptyConnection)
+        setHistory(result.history)
+        setDirty(true)
+      } catch (e) {
+        try { setWalls(await getWalls(workspace)) } catch { /* Keep the original error visible. */ }
+        throw e
+      }
+    })
+  }
+
+  // Ctrl+Z = undo, Ctrl+Y or Ctrl+Shift+Z = redo
+  const travelFromKeyboard = useEffectEvent(travel)
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')) return
+      const key = event.key.toLowerCase()
+      const direction = key === 'z' ? (event.shiftKey ? 'redo' : 'undo') : key === 'y' && !event.shiftKey ? 'redo' : null
+      if (!direction) return
+      event.preventDefault()
+      void travelFromKeyboard(direction)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [])
 
   function selectWall(id: string | null) {
     if (projectBusyRef.current || wallBusyRef.current || pendingRef.current) return
@@ -373,6 +444,8 @@ export default function BuilderPage() {
     setShowAdd(false)
     setForm(emptyForm)
     resetDrawing()
+    setHistory(emptyHistory())
+    aliasesRef.current = new Map()
   }
 
   function saveCurrentProject(asNew: boolean) {
@@ -457,6 +530,10 @@ export default function BuilderPage() {
           <p>{walls.length === 0 ? 'Start by adding a wall' : `${walls.length} wall${walls.length === 1 ? '' : 's'} in this room`}</p>
         </div>
         <div className="sidebar-head-actions">
+          <button type="button" className="icon-btn" disabled={historyBlocked || !canUndo(history)} onClick={() => void travel('undo')}
+                  aria-label={undoTitle} title={undoTitle}>↶</button>
+          <button type="button" className="icon-btn" disabled={historyBlocked || !canRedo(history)} onClick={() => void travel('redo')}
+                  aria-label={redoTitle} title={redoTitle}>↷</button>
           <ControlsHelp view={view} />
           <button type="button" className="icon-btn panel-toggle" aria-expanded={panelOpen} aria-label={panelOpen ? 'Collapse panel' : 'Expand panel'} onClick={() => setPanelOpen((value) => !value)}>{panelOpen ? '▾' : '▴'}</button>
         </div>
