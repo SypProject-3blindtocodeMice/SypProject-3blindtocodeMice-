@@ -1,6 +1,6 @@
 # FurnaView — technology and implementation decision register
 
-**Status: all recommendations OPEN / awaiting team sign-off.** Adopting a technology does not authorize a coding agent to make file changes.
+**Status: technology recommendations remain OPEN / awaiting team sign-off unless marked otherwise.** Adopting a technology does not authorize a coding agent to make file changes.
 
 | ID | Decision | Recommended default | Acceptance evidence / risk | Status |
 |---|---|---|---|---|
@@ -15,6 +15,7 @@
 | ADR-009 | Future analysis | CONTAM then EnergyPlus; OpenFOAM stretch | Separate research spikes and license review | OPEN |
 | ADR-010 | CI and deployment | PR checks first, manual deployments later | Review workflow, permissions and costs | OPEN |
 | ADR-011 | Licenses/privacy | Dependencies and sample plan licenses reviewed | Written register before distribution | OPEN |
+| ADR-012 | Building model handoff/schema conventions | Semantic snapshot model (floors/anchors/walls/rooms/openings by ID), SI metres, XZ floor + Y up, stable IDs, module handoff per `docs/MODEL_HANDOFF.md` and schema per `docs/MODEL_SCHEMA.md` | Backed by `docs/MODEL_CONVENTIONS.md`, `docs/MODEL_SCHEMA.md`, `docs/MODEL_HANDOFF.md`, validator/fixture tests; risk: future polygon/opening extensions require explicit schema versioning | PROPOSED (recorded for #15; requires explicit team sign-off) |
 
 ## How to approve a decision
 Record date, team approver(s), actual scope, rejected alternatives, benchmark evidence, open risks, link to ADR/task. A global technology decision approves the **direction**, not installation, scaffolding, or execution.
