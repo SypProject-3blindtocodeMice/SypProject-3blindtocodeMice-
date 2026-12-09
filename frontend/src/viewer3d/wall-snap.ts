@@ -3,6 +3,7 @@ import { endpointSnapDistance } from '../model/wall.ts'
 import { wallPose, type WallShape } from './wall-pose.ts'
 
 export function createWallSnapPicker<T extends WallShape>(walls: readonly T[]) {
+  walls = walls.filter((w: any) => w.kind !== 'polygon' && w.start && w.end) as any
   const targets = walls.map((wall) => {
     const { centerX, centerZ, baseHeight, yaw, tilt } = wallPose(wall)
     const world = new Matrix4().makeRotationY(yaw).multiply(new Matrix4().makeRotationX(tilt))

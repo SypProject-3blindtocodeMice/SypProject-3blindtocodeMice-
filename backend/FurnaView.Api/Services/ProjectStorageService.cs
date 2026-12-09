@@ -45,15 +45,19 @@ internal sealed class ProjectStorageService(ProjectDbContext db)
 
         var projectId = id ?? Guid.NewGuid();
         var wallResponses = workspace.Walls.GetAll();
+        if (wallResponses.Any(wall => string.Equals(wall.Kind, "polygon", StringComparison.OrdinalIgnoreCase)))
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Unsupported wall kind",
+                detail: "Polygon walls cannot be saved to projects yet (project storage schema does not support them).");
+
         var anchors = wallResponses.SelectMany(wall => new[]
             {
-                new ProjectAnchorRecord { ProjectId = projectId, Id = wall.StartAnchorId, X = wall.Start.X, Z = wall.Start.Z },
-                new ProjectAnchorRecord { ProjectId = projectId, Id = wall.EndAnchorId, X = wall.End.X, Z = wall.End.Z }
+                new ProjectAnchorRecord { ProjectId = projectId, Id = wall.StartAnchorId!.Value, X = wall.Start!.X, Z = wall.Start.Z },
+                new ProjectAnchorRecord { ProjectId = projectId, Id = wall.EndAnchorId!.Value, X = wall.End!.X, Z = wall.End.Z }
             }).DistinctBy(row => row.Id).ToArray();
         var walls = wallResponses.Select(wall => new ProjectWallRecord
         {
             ProjectId = projectId, Id = wall.Id, Name = wall.Name,
-            StartAnchorId = wall.StartAnchorId, EndAnchorId = wall.EndAnchorId,
+            StartAnchorId = wall.StartAnchorId!.Value, EndAnchorId = wall.EndAnchorId!.Value,
             Height = wall.Height, Thickness = wall.Thickness, TiltDegrees = wall.TiltDegrees
         }).ToArray();
         var projectName = name?.Trim() ?? "";

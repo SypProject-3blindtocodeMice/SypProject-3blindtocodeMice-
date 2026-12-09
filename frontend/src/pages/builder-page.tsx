@@ -2,7 +2,7 @@
 import { Canvas } from '@react-three/fiber'
 import { ApiError, createWorkspace, getProjects, openProject, saveNewProject, saveProject, type ProjectSummary } from '../api/projects'
 import { clearWalls, connectWalls, createWall, createWallDraft, deleteWall, getWalls, updateWall } from '../api/walls'
-import { connectedEndpoints, defaultWallDimensions, moveWall, parseWallDimension, parseWallDimensions, snapCandidates, tipWall, turnWall, wallEndpoints, type Point2, type Wall } from '../model/wall'
+import { connectedEndpoints, defaultWallDimensions, isPolygonWall, moveWall, parseWallDimension, parseWallDimensions, snapCandidates, tipWall, turnWall, wallEndpoints, type Point2, type Wall } from '../model/wall'
 import { dimensionArrows, emptyDraft, placePoint, stepDraftDimension, type DimensionArrow, type WallDraft } from '../model/wall-draft'
 import { Scene } from '../viewer3d/Scene'
 import { camera, type ViewMode } from '../viewer3d/sceneConfig'
@@ -22,9 +22,10 @@ const dimensionError = 'Height and thickness must be greater than zero.'
 const emptyConnection = { endpoint: 'end' as const, targetWallId: '', targetEndpoint: 'start' as const }
 
 function wallFields(wall: Wall) {
+  if (isPolygonWall(wall)) return { startX: '0', startZ: '0', endX: '0', endZ: '0', height: String(wall.height), thickness: '0' }
   return {
-    startX: String(wall.start.x), startZ: String(wall.start.z),
-    endX: String(wall.end.x), endZ: String(wall.end.z), height: String(wall.height), thickness: String(wall.thickness),
+    startX: String(wall.start!.x), startZ: String(wall.start!.z),
+    endX: String(wall.end!.x), endZ: String(wall.end!.z), height: String(wall.height), thickness: String(wall.thickness),
   }
 }
 
@@ -58,6 +59,8 @@ export default function BuilderPage() {
   const [shiftHeld, setShiftHeld] = useState(false)
   const [parallel, setParallel] = useState(false)
   const [savingDraft, setSavingDraft] = useState(false)
+  const [polygonDraft, setPolygonDraft] = useState<Point2[] | null>(null)
+  const [polygonHeight, setPolygonHeight] = useState(String(defaultWallDimensions.height))
   const viewportRef = useRef<HTMLElement>(null)
   const [showAdd, setShowAdd] = useState(false)
   const [form, setForm] = useState(emptyForm)
@@ -67,18 +70,20 @@ export default function BuilderPage() {
   const [panelOpen, setPanelOpen] = useState(true)
   const selectedWall = walls.find((wall) => wall.id === selectedWallId) ?? null
   const drawing = draft !== null
+  const drawingPolygon = polygonDraft !== null
   const draftDimensions = parseWallDimensions(draftDimensionFields)
   const adjusting = drawing && !savingDraft && dimensionKeyHeld
   const snapTargets = useMemo(() => snapCandidates(walls), [walls])
   const editorBlocked = !workspaceId || Boolean(projectBusy)
+  const anyDrawing = drawing || drawingPolygon
   const projectBlocked = Boolean(projectBusy) || wallBusy || keyboardEdit
-  const canClear = !editorBlocked && !wallBusy && !keyboardEdit && (walls.length > 0 || drawing)
+  const canClear = !editorBlocked && !wallBusy && !keyboardEdit && (walls.length > 0 || anyDrawing)
 
   useEffect(() => {
     const wall = walls.find((item) => item.id === selectedWallId)
     if (!wall) return
     setEdit(wallFields(wall))
-  }, [selectedWallId, selectedWall?.start.x, selectedWall?.start.z, selectedWall?.end.x, selectedWall?.end.z, selectedWall?.height, selectedWall?.thickness])
+  }, [selectedWallId, selectedWall && !isPolygonWall(selectedWall) ? selectedWall.start?.x : null, selectedWall && !isPolygonWall(selectedWall) ? selectedWall.start?.z : null, selectedWall && !isPolygonWall(selectedWall) ? selectedWall.end?.x : null, selectedWall && !isPolygonWall(selectedWall) ? selectedWall.end?.z : null, selectedWall?.height, selectedWall?.thickness])
 
   const reportError = useCallback((label: string, cause: unknown) => {
     if (cause instanceof ApiError && cause.code === 'workspace_unavailable') setWorkspaceId(null)
@@ -115,7 +120,10 @@ export default function BuilderPage() {
   const commit = useCallback((id: string, next: Wall, previous?: Wall[]) => runWallEdit('Could not update wall', async (workspace) => {
     let accepted = false
     try {
-      const updated = await updateWall(workspace, id, next)
+      const req = isPolygonWall(next)
+        ? { name: next.name, kind: 'polygon' as const, height: next.height, thickness: 0, tiltDegrees: 0, points: next.points }
+        : { name: next.name, start: next.start!, end: next.end!, height: next.height, thickness: next.thickness, tiltDegrees: next.tiltDegrees }
+      const updated = await updateWall(workspace, id, req)
       accepted = true
       setDirty(true)
       setWalls((current) => current.map((wall) => wall.id === id ? updated : wall))
@@ -146,9 +154,10 @@ export default function BuilderPage() {
       pendingRef.current = { wall: next, previous: pendingRef.current?.previous ?? wallsRef.current }
       setWalls((items) => items.map((wall) => {
         if (wall.id === current.id) return next
-        const start = wall.startAnchorId === current.startAnchorId ? next.start : wall.startAnchorId === current.endAnchorId ? next.end : wall.start
-        const end = wall.endAnchorId === current.startAnchorId ? next.start : wall.endAnchorId === current.endAnchorId ? next.end : wall.end
-        return start === wall.start && end === wall.end ? wall : { ...wall, start, end, length: Math.hypot(end.x - start.x, end.z - start.z) }
+        if (isPolygonWall(wall) || isPolygonWall(next)) return wall
+        const start = wall.startAnchorId === (next as any).startAnchorId ? (next as any).start : wall.startAnchorId === (next as any).endAnchorId ? (next as any).end : wall.start
+        const end = wall.endAnchorId === (next as any).startAnchorId ? (next as any).start : wall.endAnchorId === (next as any).endAnchorId ? (next as any).end : wall.end
+        return start === wall.start && end === wall.end ? wall : { ...wall, start, end, length: Math.hypot(end.x - start.x, end.z - start.z) } as Wall
       }))
     }
     function finishKeyboardEdit() {
@@ -176,12 +185,23 @@ export default function BuilderPage() {
     setSelectedWallId(null)
     setShowAdd(false)
     setError('')
+    setPolygonDraft(null)
     setDraft(emptyDraft)
+  }
+
+  function startPolygonDrawing() {
+    if (!workspaceId || projectBusyRef.current || wallBusyRef.current || pendingRef.current) return
+    setSelectedWallId(null)
+    setShowAdd(false)
+    setError('')
+    resetDrawing()
+    setPolygonDraft([])
   }
 
   function cancelDrawing() {
     if (projectBusyRef.current || wallBusyRef.current) return
     resetDrawing()
+    setPolygonDraft(null)
     setError('')
   }
 
@@ -195,11 +215,46 @@ export default function BuilderPage() {
   function addDraftPoint(point: Point2, shift: boolean, source?: Wall) {
     if (!workspaceId || projectBusyRef.current || wallBusyRef.current || !draft || dimensionKeyRef.current || !draftDimensions) return
     viewportRef.current?.focus({ preventScroll: true })
-    const dimensions = source ? { height: source.height, thickness: source.thickness } : draftDimensions
+    const dimensions = source && !isPolygonWall(source) ? { height: source.height, thickness: source.thickness } : draftDimensions
     const next = placePoint(draft, point, shift || parallel, snapTargets, dimensions)
     if (next === draft) return
-    if (source) setDraftDimensionFields({ height: String(dimensions.height), thickness: String(dimensions.thickness) })
+    if (source && !isPolygonWall(source)) setDraftDimensionFields({ height: String(dimensions.height), thickness: String(dimensions.thickness) })
     setDraft(next)
+  }
+
+  function addPolygonPoint(point: Point2, close: boolean) {
+    if (!workspaceId || projectBusyRef.current || wallBusyRef.current || !polygonDraft) return
+    viewportRef.current?.focus({ preventScroll: true })
+    if (close) { void finishPolygonDrawing([...polygonDraft]) ; return }
+    setPolygonDraft((pts) => pts ? [...pts, point] : pts)
+  }
+
+  function handlePolygonCornerDrag(wallId: string, index: number, point: Point2) {
+    setWalls((current) => current.map((w) => {
+      if (w.id !== wallId || !isPolygonWall(w)) return w
+      const points = w.points.map((p, i) => i === index ? point : p)
+      return { ...w, points }
+    }))
+  }
+  function handlePolygonCornerDragEnd(wallId: string, index: number, point: Point2) {
+    const previous = wallsRef.current
+    const wall = previous.find(w => w.id === wallId)
+    if (!wall || !isPolygonWall(wall)) return
+    const next: Wall = { ...wall, points: wall.points.map((p, i) => i === index ? point : p) }
+    void commit(wallId, next, previous)
+  }
+
+  function finishPolygonDrawing(points = polygonDraft) {
+    if (!points || points.length < 3) return
+    const height = parseWallDimension(polygonHeight)
+    if (height === null) { setError(dimensionError); return }
+    return runWallEdit('Could not create polygon wall', async (workspace) => {
+      const created = await createWall(workspace, { name: `Wall ${walls.length + 1}`, kind: 'polygon', height, thickness: 0, tiltDegrees: 0, points })
+      setWalls((current) => [...current, created])
+      setDirty(true)
+      setPolygonDraft(null)
+      setSelectedWallId(created.id)
+    })
   }
 
   function finishDrawing() {
@@ -308,10 +363,10 @@ export default function BuilderPage() {
 
   async function saveWall(event: React.FormEvent) {
     event.preventDefault()
-    if (!selectedWall) return
+    if (!selectedWall || isPolygonWall(selectedWall)) return
     const dimensions = parseWallDimensions(edit)
     if (!dimensions) { setError(dimensionError); return }
-    const next = { ...selectedWall, start: { x: Number(edit.startX), z: Number(edit.startZ) }, end: { x: Number(edit.endX), z: Number(edit.endZ) }, ...dimensions }
+    const next: Wall = { ...selectedWall, start: { x: Number(edit.startX), z: Number(edit.startZ) }, end: { x: Number(edit.endX), z: Number(edit.endZ) }, ...dimensions }
     await commit(selectedWall.id, next)
   }
 
@@ -377,7 +432,7 @@ export default function BuilderPage() {
 
   function saveCurrentProject(asNew: boolean) {
     const name = projectName.trim()
-    if (!workspaceId || !name || drawing || (!asNew && !project)) return
+    if (!workspaceId || !name || anyDrawing || (!asNew && !project)) return
     void runProjectAction('Saving project…', 'Could not save project', async () => {
       const saved = asNew || !project
         ? await saveNewProject(workspaceId, name)
@@ -399,9 +454,9 @@ export default function BuilderPage() {
     })
   }
 
-  const committedFields = selectedWall && wallFields(selectedWall)
+  const committedFields = selectedWall && !isPolygonWall(selectedWall) && wallFields(selectedWall)
   const pendingWallForm = committedFields && fieldKeys.some((key) => edit[key] !== committedFields[key])
-  const unsaved = dirty || drawing || pendingWallForm || showAdd
+  const unsaved = dirty || anyDrawing || pendingWallForm || showAdd
     || projectName.trim() !== (project?.name ?? '')
 
   function openSavedProject() {
@@ -434,9 +489,11 @@ export default function BuilderPage() {
 
   return <div className={`builder ${panelOpen ? 'panel-open' : 'panel-closed'}`}>
     <section ref={viewportRef} tabIndex={-1} className={`viewport${drawing ? ' viewport-drawing' : ''}`} aria-label={`${view} building viewport`}>
-      <Canvas camera={camera} onPointerMissed={() => !drawing && selectWall(null)}>
-        <Scene view={view} walls={walls} selectedWallId={selectedWallId} onSelectWall={selectWall} onDeselectWall={() => !drawing && selectWall(null)}
-          drawing={draft ? { draft, dimensions: draftDimensions, adjusting, parallel: parallel || shiftHeld, saving: editorBlocked || wallBusy, targets: snapTargets, onPlace: addDraftPoint } : undefined} />
+      <Canvas camera={camera} onPointerMissed={() => !anyDrawing && selectWall(null)}>
+        <Scene view={view} walls={walls} selectedWallId={selectedWallId} onSelectWall={selectWall} onDeselectWall={() => !anyDrawing && selectWall(null)}
+          drawing={draft ? { draft, dimensions: draftDimensions, adjusting, parallel: parallel || shiftHeld, saving: editorBlocked || wallBusy, targets: snapTargets, onPlace: addDraftPoint } : undefined}
+          polygonDrawing={polygonDraft ? { points: polygonDraft, height: parseWallDimension(polygonHeight) ?? defaultWallDimensions.height, onAddPoint: addPolygonPoint } : undefined}
+          onCornerDrag={handlePolygonCornerDrag} onCornerDragEnd={handlePolygonCornerDragEnd} />
       </Canvas>
       {adjusting && <div className="dimension-adjust-overlay">
         <div className="dimension-adjust-readout">
@@ -477,7 +534,7 @@ export default function BuilderPage() {
               <button type="button" className="btn btn-primary" disabled={projectBlocked || !project || !projectName.trim() || drawing} onClick={() => saveCurrentProject(false)}>Save</button>
               <button type="button" className="btn" disabled={projectBlocked || !projectName.trim() || drawing} onClick={() => saveCurrentProject(true)}>Save New</button>
             </div>
-            <p className="wall-hint">{drawing ? 'Finish or cancel the drawing before saving the project.'
+            <p className="wall-hint">{anyDrawing ? 'Finish or cancel the drawing before saving the project.'
               : pendingWallForm ? 'Apply the wall edit before saving it to the project.'
                 : 'Wall edits stay in this tab until you save the project.'}</p>
           </> : !projectBusy && <button type="button" className="btn btn-block" onClick={startEmptyWorkspace}>Start empty</button>}
@@ -493,7 +550,10 @@ export default function BuilderPage() {
 
         <fieldset className="builder-wall-tools" aria-label="Wall tools" disabled={editorBlocked || wallBusy}>
         <section className="panel-section">
-          <button type="button" className="btn btn-primary btn-block" aria-pressed={drawing} disabled={savingDraft || clearing} onClick={drawing ? cancelDrawing : startDrawing}>Draw wall</button>
+          <div className="form-grid">
+            <button type="button" className="btn btn-primary btn-block" aria-pressed={drawing} disabled={savingDraft || clearing || drawingPolygon} onClick={drawing ? cancelDrawing : startDrawing}>Draw wall</button>
+            <button type="button" className="btn btn-block" aria-pressed={drawingPolygon} disabled={savingDraft || clearing || drawing} onClick={drawingPolygon ? cancelDrawing : startPolygonDrawing}>Polygon wall</button>
+          </div>
           {draft ? <div className="wall-form">
             <p className="wall-hint" role="status">{draft.tip ? `${draft.segments.length} draft segments. Click or tap to place the next point.` : 'Click or tap the grid to place the first point.'} Drag to navigate; scroll or pinch to zoom.</p>
              <div className="form-grid">{dimensionKeys.map((key) => <label key={key} className="field">{fieldLabels[key]} (m)<input className="input" type="number" step="any" required disabled={savingDraft || clearing} value={draftDimensionFields[key]} aria-invalid={parseWallDimension(draftDimensionFields[key]) === null} aria-describedby="pencil-dimensions-hint" onChange={(e) => setDraftDimensionFields({ ...draftDimensionFields, [key]: e.target.value })} /></label>)}</div>
@@ -505,6 +565,13 @@ export default function BuilderPage() {
             <div className="form-grid">
                 <button type="button" className="btn btn-primary" disabled={!draft.segments.length || savingDraft || clearing} onClick={finishDrawing}>{savingDraft ? 'Finishing…' : 'Finish (Enter)'}</button>
                <button type="button" className="btn" disabled={savingDraft || clearing} onClick={cancelDrawing}>Cancel (Esc)</button>
+            </div>
+          </div> : drawingPolygon ? <div className="wall-form">
+            <p className="wall-hint" role="status">{polygonDraft.length === 0 ? 'Click the grid to place the first corner.' : `${polygonDraft.length} corners placed. Click the first corner to close the outline.`}</p>
+            <label className="field">Height (m)<input className="input" type="number" step="any" value={polygonHeight} onChange={(e) => setPolygonHeight(e.target.value)} /></label>
+            <div className="form-grid">
+              <button type="button" className="btn btn-primary" disabled={polygonDraft.length < 3 || wallBusy} onClick={() => finishPolygonDrawing()}>Close / Finish</button>
+              <button type="button" className="btn" onClick={cancelDrawing}>Cancel (Esc)</button>
             </div>
           </div> : <button type="button" className="btn btn-block" onClick={() => setShowAdd((value) => !value)}>{showAdd ? 'Cancel' : '+ Add wall by coordinates'}</button>}
           {showAdd && <form onSubmit={addWall} className="wall-form">
@@ -519,25 +586,31 @@ export default function BuilderPage() {
           <h2>Walls <span className="count">{walls.length}</span></h2>
           {walls.length === 0
             ? <p className="empty">No walls yet. Add your first wall to see it on the grid.</p>
-            : <ul className="wall-list">{walls.map((wall) => <li key={wall.id}><button type="button" disabled={drawing} className={selectedWallId === wall.id ? 'selected' : ''} onClick={() => selectWall(wall.id)}><span>{wall.name}</span><small>{wall.length.toFixed(2)} m</small></button></li>)}</ul>}
+            : <ul className="wall-list">{walls.map((wall) => <li key={wall.id}><button type="button" disabled={anyDrawing} className={selectedWallId === wall.id ? 'selected' : ''} onClick={() => selectWall(wall.id)}><span>{wall.name}</span><small>{isPolygonWall(wall) ? `${wall.points.length} pts` : `${wall.length.toFixed(2)} m`}</small></button></li>)}</ul>}
           <button type="button" className="btn btn-danger btn-block" disabled={!canClear} onClick={clearAll}>{clearing ? 'Clearing…' : 'Clear all'}</button>
         </section>
 
         {selectedWall && <section className="panel-section wall-details">
           <h2>{selectedWall.name}</h2>
           <dl className="stats">
-            <div><dt>Length</dt><dd>{selectedWall.length.toFixed(2)} m</dd></div>
+            {!isPolygonWall(selectedWall) && <div><dt>Length</dt><dd>{selectedWall.length.toFixed(2)} m</dd></div>}
             <div><dt>Height</dt><dd>{selectedWall.height} m</dd></div>
-            <div><dt>Thickness</dt><dd>{selectedWall.thickness} m</dd></div>
-            <div><dt>Tilt</dt><dd>{selectedWall.tiltDegrees}°</dd></div>
+            {!isPolygonWall(selectedWall) && <div><dt>Thickness</dt><dd>{selectedWall.thickness} m</dd></div>}
+            {!isPolygonWall(selectedWall) && <div><dt>Tilt</dt><dd>{selectedWall.tiltDegrees}°</dd></div>}
+            {isPolygonWall(selectedWall) && <div><dt>Corners</dt><dd>{selectedWall.points.length}</dd></div>}
           </dl>
-          <p className="wall-hint">Use the arrow keys to move this wall, or hold <kbd>Shift</kbd> to turn and tilt it. Tap or hover <strong>?</strong> for all controls.</p>
-          <form onSubmit={saveWall} className="wall-form">
+          {!isPolygonWall(selectedWall) && <p className="wall-hint">Use the arrow keys to move this wall, or hold <kbd>Shift</kbd> to turn and tilt it. Tap or hover <strong>?</strong> for all controls.</p>}
+          {isPolygonWall(selectedWall) && <p className="wall-hint">Drag a corner handle in 3D to reshape this polygon wall. Height can be edited below.</p>}
+          {!isPolygonWall(selectedWall) ? <form onSubmit={saveWall} className="wall-form">
             <h3>Edit geometry <span>(metres)</span></h3>
             <div className="form-grid">{fieldKeys.map((key) => <label key={key} className="field">{fieldLabels[key]}<input className="input" type="number" step="any" required value={edit[key]} onChange={(e) => setEdit({ ...edit, [key]: e.target.value })} /></label>)}</div>
               <button type="submit" className="btn btn-primary btn-block" disabled={deleting || clearing}>Apply wall edit</button>
              <button type="button" className="btn btn-danger btn-block" disabled={deleting || clearing} onClick={removeSelectedWall}>{deleting ? 'Deleting…' : 'Delete wall'}</button>
-          </form>
+          </form> : <div className="wall-form">
+            <h3>Edit polygon</h3>
+            <label className="field">Height (m)<input className="input" type="number" step="any" value={String(selectedWall.height)} onChange={(e)=>{ const h=parseWallDimension(e.target.value); if(h!==null) setWalls(cur=>cur.map(w=>w.id===selectedWall.id?{...w,height:h}:w)) }} onBlur={()=>{ const w=wallsRef.current.find(x=>x.id===selectedWall.id); if(w) void commit(w.id, w, wallsRef.current) }} /></label>
+            <button type="button" className="btn btn-danger btn-block" disabled={deleting || clearing} onClick={removeSelectedWall}>{deleting ? 'Deleting…' : 'Delete wall'}</button>
+          </div>}
 
            <section className="wall-form connect-form">
              <h3>Current connections</h3>

@@ -8,6 +8,7 @@ import { GroundGrid } from './GroundGrid'
 import type { ViewMode } from './sceneConfig'
 import { WallMesh } from './WallMesh'
 import { WallDrawing } from './WallDrawing'
+import { PolygonDrawing } from './PolygonDrawing'
 import { ViewCube } from './viewcube'
 
 type SceneProps = {
@@ -17,6 +18,9 @@ type SceneProps = {
   onSelectWall: (id: string) => void
   onDeselectWall: () => void
   drawing?: Omit<React.ComponentProps<typeof WallDrawing>, 'view' | 'walls'>
+  polygonDrawing?: React.ComponentProps<typeof PolygonDrawing>
+  onCornerDrag?: (wallId: string, index: number, point: {x:number;z:number}) => void
+  onCornerDragEnd?: (wallId: string, index: number, point: {x:number;z:number}) => void
 }
 
 function SceneCameras({ view, locked }: { view: ViewMode; locked: boolean }) {
@@ -100,16 +104,17 @@ function SceneCameras({ view, locked }: { view: ViewMode; locked: boolean }) {
   )
 }
 
-export function Scene({ view, walls, selectedWallId, onSelectWall, onDeselectWall, drawing }: SceneProps) {
+export function Scene({ view, walls, selectedWallId, onSelectWall, onDeselectWall, drawing, polygonDrawing, onCornerDrag, onCornerDragEnd }: SceneProps) {
   return (
     <>
       <color attach="background" args={['#202830']} />
       <ambientLight intensity={1} />
       <directionalLight position={[8, 12, 6]} intensity={1.5} />
       <GroundGrid onDeselect={onDeselectWall} />
-      {walls.map((wall) => <WallMesh key={wall.id} wall={wall} selected={selectedWallId === wall.id} onSelect={drawing ? undefined : onSelectWall} />)}
-      <SceneCameras view={view} locked={drawing?.adjusting ?? false} />
+      {walls.map((wall) => <WallMesh key={wall.id} wall={wall} selected={selectedWallId === wall.id} onSelect={drawing || polygonDrawing ? undefined : onSelectWall} onCornerDrag={onCornerDrag} onCornerDragEnd={onCornerDragEnd} />)}
+      <SceneCameras view={view} locked={(drawing?.adjusting ?? false)} />
       {drawing && <WallDrawing {...drawing} view={view} walls={walls} />}
+      {polygonDrawing && <PolygonDrawing {...polygonDrawing} />}
     </>
   )
 }

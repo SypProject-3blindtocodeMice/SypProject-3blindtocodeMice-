@@ -42,7 +42,7 @@ export function WallDrawing({ draft, dimensions, adjusting, parallel, saving, ta
     // The visual snap follows the wall end at the cursor's height. Draft geometry
     // still receives only the original floor-level X/Z anchor.
     const wallSnap = pickWallSnap?.(ray.ray, camera.far)
-    if (wallSnap) return { ...wallSnap.point, snapped: true, marker: wallSnap.marker, source: wallSnap.wall }
+    if (wallSnap && wallSnap.point) return { x: wallSnap.point.x, z: wallSnap.point.z, snapped: true, marker: wallSnap.marker, source: wallSnap.wall as any }
     if (!ray.ray.intersectPlane(floor, hit) || hit.distanceTo(ray.ray.origin) > camera.far) return null
     const raw = { x: hit.x, z: hit.z }
     const grid = { x: Math.round(hit.x * 4) / 4, z: Math.round(hit.z * 4) / 4 }
