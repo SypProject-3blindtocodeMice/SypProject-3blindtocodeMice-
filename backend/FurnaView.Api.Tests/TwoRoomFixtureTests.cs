@@ -46,4 +46,56 @@ public sealed class TwoRoomFixtureTests
         Assert.Equal("door", door.Kind);
         Assert.Equal(sharedWallId, door.HostWallId);
     }
+
+    [Fact]
+    public void RoundTripKeepsIdsAndRelationships()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "two-room.json");
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var model = JsonSerializer.Deserialize<BuildingModelSnapshot>(File.ReadAllText(path), options);
+        Assert.NotNull(model);
+
+        var roundTripped = JsonSerializer.Deserialize<BuildingModelSnapshot>(
+            JsonSerializer.Serialize(model, options), options);
+        Assert.NotNull(roundTripped);
+
+        Assert.Equal(model.Id, roundTripped.Id);
+        Assert.Equal(model.Floors.Select(f => f.Id), roundTripped.Floors.Select(f => f.Id));
+        Assert.Equal(model.Anchors.Select(a => a.Id), roundTripped.Anchors.Select(a => a.Id));
+        Assert.Equal(model.Walls.Select(w => w.Id), roundTripped.Walls.Select(w => w.Id));
+        Assert.Equal(model.Rooms.Select(r => r.Id), roundTripped.Rooms.Select(r => r.Id));
+        Assert.Equal(model.Openings.Select(o => o.Id), roundTripped.Openings.Select(o => o.Id));
+
+        var sharedWallId = model.Rooms[0].Boundary.Select(b => b.WallId)
+            .Intersect(model.Rooms[1].Boundary.Select(b => b.WallId)).Single();
+        var roundTrippedShared = roundTripped.Rooms[0].Boundary.Select(b => b.WallId)
+            .Intersect(roundTripped.Rooms[1].Boundary.Select(b => b.WallId)).Single();
+        Assert.Equal(sharedWallId, roundTrippedShared);
+
+        var door = Assert.Single(roundTripped.Openings);
+        Assert.Equal(sharedWallId, door.HostWallId);
+        Assert.Equal("door", door.Kind);
+        Assert.Empty(BuildingModelValidator.Validate(roundTripped));
+    }
+
+    [Fact]
+    public void InvalidFixtureValuesFailWithClearErrors()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "two-room.json");
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var model = JsonSerializer.Deserialize<BuildingModelSnapshot>(File.ReadAllText(path), options)!;
+        var wall = model.Walls[0];
+
+        var invalid = model with
+        {
+            Walls = [wall with { Height = -1, EndAnchorId = Guid.NewGuid() }, .. model.Walls.Skip(1)],
+            Openings = [model.Openings[0] with { Kind = "skylight", HostWallId = Guid.NewGuid() }],
+        };
+
+        var issues = BuildingModelValidator.Validate(invalid);
+        Assert.Contains(issues, i => i.Path == "walls[0].height" && i.Message.Contains("positive finite height"));
+        Assert.Contains(issues, i => i.Path == "walls[0].endAnchorId");
+        Assert.Contains(issues, i => i.Path == "openings[0].kind" && i.Message.Contains("door"));
+        Assert.Contains(issues, i => i.Path == "openings[0].hostWallId");
+    }
 }
