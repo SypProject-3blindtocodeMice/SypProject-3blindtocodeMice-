@@ -13,7 +13,11 @@ export type History<T> = {
   future: HistoryEntry<T>[]  // redo
 }
 
-export type RecordOptions = { limit?: number; mergeWindowMs?: number }
+export type RecordOptions<T> = {
+  limit?: number
+  mergeWindowMs?: number
+  isSame?: (a: T, b: T) => boolean
+}
 
 export const historyLimit = 100
 export const mergeWindowMs = 1000
@@ -26,7 +30,7 @@ export const canUndo = <T,>(history: History<T>) => history.past.length > 0
 export const canRedo = <T,>(history: History<T>) => history.future.length > 0
 
 // Add a new action. Any new action makes the redo stack invalid, so it is cleared.
-export function record<T>(history: History<T>, entry: HistoryEntry<T>, options: RecordOptions = {}): History<T> {
+export function record<T>(history: History<T>, entry: HistoryEntry<T>, options: RecordOptions<T> = {}): History<T> {
   const limit = options.limit ?? historyLimit
   const window = options.mergeWindowMs ?? mergeWindowMs
   const last = history.past.at(-1)
@@ -34,8 +38,10 @@ export function record<T>(history: History<T>, entry: HistoryEntry<T>, options: 
       && entry.group !== undefined
       && last.group === entry.group
       && entry.time - last.time <= window
+  if (merge && options.isSame?.(last.before, entry.after)) {
+    return { past: history.past.slice(0, -1), future: [] }
+  }
   const past = merge
-    // Keep the oldest "before" so one undo reverts the whole burst of key presses.
     ? [...history.past.slice(0, -1), { ...entry, before: last.before }]
     : [...history.past, entry]
   return { past: past.slice(-limit), future: [] }

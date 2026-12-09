@@ -80,3 +80,11 @@ test('record, undo and redo never mutate the history they are given', () => {
   redo(undo(start).history)
   assert.deepEqual(start, copy)
 })
+
+test('a merged burst that ends where it started is removed from the history', () => {
+  const isSame = (a, b) => a === b
+  let history = record(emptyHistory(), entry('Edit', 'x', 0, 0))
+  history = record(history, entry('Move', 0, 1, 5000, 'move:wall-1'), { isSame })
+  history = record(history, entry('Move', 1, 0, 5300, 'move:wall-1'), { isSame })
+  assert.deepEqual(history.past.map((e) => e.label), ['Edit'])
+})

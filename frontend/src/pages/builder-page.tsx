@@ -113,7 +113,7 @@ export default function BuilderPage() {
 
   const remember = useCallback((label: string, before: WallSnapshot, after: WallSnapshot, group?: string) => {
     if (sameWalls(before, after)) return
-    setHistory((current) => record(current, { label, before, after, group, time: Date.now() }))
+    setHistory((current) => record(current, { label, before, after, group, time: Date.now() }, { isSame: sameWalls }))
   }, [])
 
   // Start synchronously so Save/Open cannot race an edit whose response has not arrived.
