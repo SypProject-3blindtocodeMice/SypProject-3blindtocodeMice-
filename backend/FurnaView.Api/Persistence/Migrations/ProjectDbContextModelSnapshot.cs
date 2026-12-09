@@ -36,6 +36,54 @@ namespace FurnaView.Api.Persistence.Migrations
                     b.ToTable("Anchors", (string)null);
                 });
 
+            modelBuilder.Entity("FurnaView.Api.Persistence.ProjectPolygonCornerRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("PolygonWallId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Index")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("X")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("Z")
+                        .HasColumnType("REAL");
+
+                    b.HasKey("ProjectId", "PolygonWallId", "Index");
+
+                    b.ToTable("PolygonCorners", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PolygonCorners_Index", "\"Index\" BETWEEN 0 AND 127");
+                        });
+                });
+
+            modelBuilder.Entity("FurnaView.Api.Persistence.ProjectPolygonWallRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("Height")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ProjectId", "Id");
+
+                    b.ToTable("PolygonWalls", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PolygonWalls_Height", "Height > 0");
+                        });
+                });
+
             modelBuilder.Entity("FurnaView.Api.Persistence.ProjectRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -101,6 +149,24 @@ namespace FurnaView.Api.Persistence.Migrations
                 });
 
             modelBuilder.Entity("FurnaView.Api.Persistence.ProjectAnchorRecord", b =>
+                {
+                    b.HasOne("FurnaView.Api.Persistence.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FurnaView.Api.Persistence.ProjectPolygonCornerRecord", b =>
+                {
+                    b.HasOne("FurnaView.Api.Persistence.ProjectPolygonWallRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "PolygonWallId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FurnaView.Api.Persistence.ProjectPolygonWallRecord", b =>
                 {
                     b.HasOne("FurnaView.Api.Persistence.ProjectRecord", null)
                         .WithMany()
