@@ -26,3 +26,20 @@ public sealed class ProjectWallRecord
     public required double Thickness { get; set; }
     public required double TiltDegrees { get; set; }
 }
+
+public sealed class ProjectPolygonWallRecord
+{
+    public required Guid ProjectId { get; init; }
+    public required Guid Id { get; init; }
+    public required string Name { get; init; }
+    public required double Height { get; init; }
+}
+
+public sealed class ProjectPolygonCornerRecord
+{
+    public required Guid ProjectId { get; init; }
+    public required Guid PolygonWallId { get; init; }
+    public required int Index { get; init; }
+    public required double X { get; init; }
+    public required double Z { get; init; }
+}
