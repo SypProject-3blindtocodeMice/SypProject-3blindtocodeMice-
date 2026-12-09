@@ -18,6 +18,16 @@ public sealed class WallService(IWallRepository repository) : IWallService
         lock (_gate) return repository.GetAll().Select(Map).OrderBy(w => w.Id).ToArray();
     }
 
+    internal IReadOnlyList<WallResponse> ReplaceAll(IEnumerable<Wall> walls)
+    {
+        lock (_gate)
+        {
+            repository.Clear();
+            foreach (var wall in walls) repository.Add(wall);
+            return repository.GetAll().Select(Map).OrderBy(w => w.Id).ToArray();
+        }
+    }
+
     public WallResponse? Get(Guid id)
     {
         lock (_gate) return repository.Get(id) is { } wall ? Map(wall) : null;

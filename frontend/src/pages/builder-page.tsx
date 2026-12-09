@@ -1,5 +1,6 @@
 ﻿import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { Canvas } from '@react-three/fiber'
+import { ApiError, createWorkspace, getProjects, openProject, saveNewProject, saveProject, type ProjectSummary } from '../api/projects'
 import { clearWalls, connectWalls, createWall, createWallDraft, deleteWall, getWalls, updateWall } from '../api/walls'
 import { connectedEndpoints, defaultWallDimensions, moveWall, parseWallDimension, parseWallDimensions, snapCandidates, tipWall, turnWall, wallEndpoints, type Point2, type Wall } from '../model/wall'
 import { dimensionArrows, emptyDraft, placePoint, stepDraftDimension, type DimensionArrow, type WallDraft } from '../model/wall-draft'
@@ -20,18 +21,35 @@ const emptyForm = { name: '', startX: '0', startZ: '0', endX: '4', endZ: '0', ..
 const dimensionError = 'Height and thickness must be greater than zero.'
 const emptyConnection = { endpoint: 'end' as const, targetWallId: '', targetEndpoint: 'start' as const }
 
+function wallFields(wall: Wall) {
+  return {
+    startX: String(wall.start.x), startZ: String(wall.start.z),
+    endX: String(wall.end.x), endZ: String(wall.end.z), height: String(wall.height), thickness: String(wall.thickness),
+  }
+}
+
 export default function BuilderPage() {
   const [walls, setWalls] = useState<Wall[]>([])
   const [view, setView] = useState<ViewMode>('2D')
   const wallsRef = useRef(walls)
   wallsRef.current = walls
-  const pendingRef = useRef<Wall | null>(null)
+  const pendingRef = useRef<{ wall: Wall; previous: Wall[] } | null>(null)
+  const [keyboardEdit, setKeyboardEdit] = useState(false)
   const [selectedWallId, setSelectedWallId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [clearing, setClearing] = useState(false)
-  const clearingRef = useRef(false)
-  const [wallRequests, setWallRequests] = useState(0)
+  const [wallBusy, setWallBusy] = useState(false)
+  const wallBusyRef = useRef(false)
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null)
+  const initialWorkspace = useRef<ReturnType<typeof createWorkspace> | null>(null)
+  const [project, setProject] = useState<ProjectSummary | null>(null)
+  const [projectName, setProjectName] = useState('')
+  const [projects, setProjects] = useState<ProjectSummary[] | null>(null)
+  const [openId, setOpenId] = useState('')
+  const [dirty, setDirty] = useState(false)
+  const [projectBusy, setProjectBusy] = useState('Starting workspace…')
+  const projectBusyRef = useRef(true)
   const [draft, setDraft] = useState<WallDraft | null>(null)
   const [draftDimensionFields, setDraftDimensionFields] = useState(defaultDimensionFields)
   const [dimensionKeyHeld, setDimensionKeyHeld] = useState(false)
@@ -40,7 +58,6 @@ export default function BuilderPage() {
   const [shiftHeld, setShiftHeld] = useState(false)
   const [parallel, setParallel] = useState(false)
   const [savingDraft, setSavingDraft] = useState(false)
-  const savingDraftRef = useRef(false)
   const viewportRef = useRef<HTMLElement>(null)
   const [showAdd, setShowAdd] = useState(false)
   const [form, setForm] = useState(emptyForm)
@@ -53,44 +70,70 @@ export default function BuilderPage() {
   const draftDimensions = parseWallDimensions(draftDimensionFields)
   const adjusting = drawing && !savingDraft && dimensionKeyHeld
   const snapTargets = useMemo(() => snapCandidates(walls), [walls])
-  const canClear = (walls.length > 0 || drawing) && wallRequests === 0 && !clearing && !deleting && !savingDraft
+  const editorBlocked = !workspaceId || Boolean(projectBusy)
+  const projectBlocked = Boolean(projectBusy) || wallBusy || keyboardEdit
+  const canClear = !editorBlocked && !wallBusy && !keyboardEdit && (walls.length > 0 || drawing)
 
   useEffect(() => {
     const wall = walls.find((item) => item.id === selectedWallId)
     if (!wall) return
-    setEdit({ startX: String(wall.start.x), startZ: String(wall.start.z), endX: String(wall.end.x), endZ: String(wall.end.z), height: String(wall.height), thickness: String(wall.thickness) })
+    setEdit(wallFields(wall))
   }, [selectedWallId, selectedWall?.start.x, selectedWall?.start.z, selectedWall?.end.x, selectedWall?.end.z, selectedWall?.height, selectedWall?.thickness])
 
-  const reload = useCallback(async () => setWalls(await getWalls()), [])
-  // Do not clear while a request can still apply an older wall list.
-  const trackWallRequest = useCallback(async <T,>(request: () => Promise<T>) => {
-    setWallRequests((count) => count + 1)
-    try { return await request() }
-    finally { setWallRequests((count) => count - 1) }
+  const reportError = useCallback((label: string, cause: unknown) => {
+    if (cause instanceof ApiError && cause.code === 'workspace_unavailable') setWorkspaceId(null)
+    setError(`${label}: ${cause instanceof Error ? cause.message : String(cause)}`)
   }, [])
-  useEffect(() => { trackWallRequest(reload).catch((e: unknown) => setError(`Could not load walls: ${String(e)}`)) }, [reload, trackWallRequest])
-
-  const commit = useCallback(async (id: string, optimistic: Wall) => trackWallRequest(async () => {
-    if (clearingRef.current) return
-    setWalls((current) => current.map((wall) => wall.id === id ? optimistic : wall))
-    try {
-      const updated = await updateWall(id, optimistic)
-      setWalls((current) => current.map((wall) => wall.id === id ? updated : wall))
-      await reload()
-      setError('')
-    } catch (e) {
-      try { await reload() } catch { /* Keep the original update error visible. */ }
-      setError(`Could not update wall: ${String(e)}`)
-    }
-  }), [reload, trackWallRequest])
 
   useEffect(() => {
-    if (!selectedWallId || deleting || drawing) return
+    // Reuse the pending creation if React runs the mount effect twice in development.
+    let active = true
+    initialWorkspace.current ??= createWorkspace()
+    initialWorkspace.current.then(({ workspaceId }) => {
+      if (active) setWorkspaceId(workspaceId)
+    }, (cause: unknown) => {
+      if (active) reportError('Could not start workspace', cause)
+    }).finally(() => {
+      if (!active) return
+      projectBusyRef.current = false
+      setProjectBusy('')
+    })
+    return () => { active = false }
+  }, [reportError])
+
+  // Start synchronously so Save/Open cannot race an edit whose response has not arrived.
+  const runWallEdit = useCallback(async (label: string, action: (id: string) => Promise<void>) => {
+    if (!workspaceId || projectBusyRef.current || wallBusyRef.current || pendingRef.current) return
+    wallBusyRef.current = true
+    setWallBusy(true)
+    setError('')
+    try { await action(workspaceId) }
+    catch (cause) { reportError(label, cause) }
+    finally { wallBusyRef.current = false; setWallBusy(false) }
+  }, [reportError, workspaceId])
+
+  const commit = useCallback((id: string, next: Wall, previous?: Wall[]) => runWallEdit('Could not update wall', async (workspace) => {
+    let accepted = false
+    try {
+      const updated = await updateWall(workspace, id, next)
+      accepted = true
+      setDirty(true)
+      setWalls((current) => current.map((wall) => wall.id === id ? updated : wall))
+      setWalls(await getWalls(workspace))
+    } catch (e) {
+      if (!accepted && previous) setWalls(previous)
+      try { setWalls(await getWalls(workspace)) } catch { /* Keep the original update error visible. */ }
+      throw e
+    }
+  }), [runWallEdit])
+
+  useEffect(() => {
+    if (!selectedWallId || editorBlocked || drawing) return
     const activeWallId = selectedWallId
     function handleKeyDown(event: KeyboardEvent) {
-      if (clearingRef.current || event.altKey || event.ctrlKey || event.metaKey) return
+      if (projectBusyRef.current || wallBusyRef.current || event.altKey || event.ctrlKey || event.metaKey) return
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement)) return
-      const current = pendingRef.current ?? wallsRef.current.find((wall) => wall.id === activeWallId)
+      const current = pendingRef.current?.wall ?? wallsRef.current.find((wall) => wall.id === activeWallId)
       if (!current || !event.key.startsWith('Arrow')) return
       event.preventDefault()
       let next: Wall
@@ -99,7 +142,8 @@ export default function BuilderPage() {
       } else {
         next = moveWall(current, event.key === 'ArrowLeft' ? -moveStep : event.key === 'ArrowRight' ? moveStep : 0, event.key === 'ArrowUp' ? -moveStep : event.key === 'ArrowDown' ? moveStep : 0)
       }
-      pendingRef.current = next
+      if (!pendingRef.current) setKeyboardEdit(true)
+      pendingRef.current = { wall: next, previous: pendingRef.current?.previous ?? wallsRef.current }
       setWalls((items) => items.map((wall) => {
         if (wall.id === current.id) return next
         const start = wall.startAnchorId === current.startAnchorId ? next.start : wall.startAnchorId === current.endAnchorId ? next.end : wall.start
@@ -107,19 +151,28 @@ export default function BuilderPage() {
         return start === wall.start && end === wall.end ? wall : { ...wall, start, end, length: Math.hypot(end.x - start.x, end.z - start.z) }
       }))
     }
-    function handleKeyUp(event: KeyboardEvent) {
-      if (!event.key.startsWith('Arrow') || !pendingRef.current) return
+    function finishKeyboardEdit() {
       const final = pendingRef.current
+      if (!final) return
       pendingRef.current = null
-      void commit(activeWallId, final)
+      setKeyboardEdit(false)
+      void commit(activeWallId, final.wall, final.previous)
+    }
+    function handleKeyUp(event: KeyboardEvent) {
+      if (event.key.startsWith('Arrow')) finishKeyboardEdit()
     }
     window.addEventListener('keydown', handleKeyDown)
     window.addEventListener('keyup', handleKeyUp)
-    return () => { window.removeEventListener('keydown', handleKeyDown); window.removeEventListener('keyup', handleKeyUp) }
-  }, [selectedWallId, commit, deleting, drawing])
+    window.addEventListener('blur', finishKeyboardEdit)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('keyup', handleKeyUp)
+      window.removeEventListener('blur', finishKeyboardEdit)
+    }
+  }, [selectedWallId, commit, editorBlocked, drawing])
 
   function startDrawing() {
-    if (clearingRef.current || deleting || pendingRef.current) return
+    if (!workspaceId || projectBusyRef.current || wallBusyRef.current || pendingRef.current) return
     setSelectedWallId(null)
     setShowAdd(false)
     setError('')
@@ -127,7 +180,7 @@ export default function BuilderPage() {
   }
 
   function cancelDrawing() {
-    if (clearingRef.current || savingDraftRef.current) return
+    if (projectBusyRef.current || wallBusyRef.current) return
     resetDrawing()
     setError('')
   }
@@ -140,7 +193,7 @@ export default function BuilderPage() {
   }
 
   function addDraftPoint(point: Point2, shift: boolean, source?: Wall) {
-    if (!draft || clearingRef.current || savingDraftRef.current || dimensionKeyRef.current || !draftDimensions) return
+    if (!workspaceId || projectBusyRef.current || wallBusyRef.current || !draft || dimensionKeyRef.current || !draftDimensions) return
     viewportRef.current?.focus({ preventScroll: true })
     const dimensions = source ? { height: source.height, thickness: source.thickness } : draftDimensions
     const next = placePoint(draft, point, shift || parallel, snapTargets, dimensions)
@@ -149,26 +202,22 @@ export default function BuilderPage() {
     setDraft(next)
   }
 
-  async function finishDrawing() {
-    if (!draft?.segments.length || clearingRef.current || savingDraftRef.current) return
-    savingDraftRef.current = true
-    stopDimensionAdjustment()
-    setSavingDraft(true)
-    try {
-      const saved = await createWallDraft(draft.segments.map((segment, index) => ({
-        ...segment, name: `Wall ${walls.length + index + 1}`,
-      })))
-      setWalls((current) => [...current, ...saved])
-      setDraft(null)
-      setShiftHeld(false)
-      setParallel(false)
-      setError('')
-    } catch (e) {
-      setError(`Could not save drawing: ${String(e)}`)
-    } finally {
-      savingDraftRef.current = false
-      setSavingDraft(false)
-    }
+  function finishDrawing() {
+    if (!draft?.segments.length) return
+    return runWallEdit('Could not finish drawing', async (workspace) => {
+      stopDimensionAdjustment()
+      setSavingDraft(true)
+      try {
+        const placed = await createWallDraft(workspace, draft.segments.map((segment, index) => ({
+          ...segment, name: `Wall ${walls.length + index + 1}`,
+        })))
+        setWalls((current) => [...current, ...placed])
+        setDirty(true)
+        resetDrawing()
+      } finally {
+        setSavingDraft(false)
+      }
+    })
   }
 
   function stopDimensionAdjustment() {
@@ -180,14 +229,14 @@ export default function BuilderPage() {
   const finishFromKeyboard = useEffectEvent(() => { if (!dimensionKeyRef.current) void finishDrawing() })
   const cancelFromKeyboard = useEffectEvent(cancelDrawing)
   const holdDimensionKey = useEffectEvent(() => {
-    if (savingDraftRef.current) return
+    if (projectBusyRef.current || wallBusyRef.current) return
     dimensionKeyRef.current = true
     setDimensionKeyHeld(true)
   })
   useEffect(() => {
-    if (!drawing) return
+    if (!drawing || editorBlocked) return
     function keyDown(event: KeyboardEvent) {
-      if (clearingRef.current) return
+      if (projectBusyRef.current || wallBusyRef.current) return
       if (event.key === 'Shift') setShiftHeld(true)
       if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return
       const typing = event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')
@@ -232,37 +281,34 @@ export default function BuilderPage() {
       window.removeEventListener('keyup', keyUp)
       window.removeEventListener('blur', blur)
     }
-  }, [drawing])
+  }, [drawing, editorBlocked])
 
   async function addWall(event: React.FormEvent) {
     event.preventDefault()
-    if (clearingRef.current) return
     const dimensions = parseWallDimensions(form)
     if (!dimensions) { setError(dimensionError); return }
-    await trackWallRequest(async () => {
-      try {
-        const wall = await createWall({ name: form.name, start: { x: Number(form.startX), z: Number(form.startZ) }, end: { x: Number(form.endX), z: Number(form.endZ) }, ...dimensions })
-        await reload()
-        setSelectedWallId(wall.id)
-        setForm(emptyForm)
-        setShowAdd(false)
-        setError('')
-      } catch (e) { setError(`Could not add wall: ${String(e)}`) }
+    await runWallEdit('Could not add wall', async (workspace) => {
+      const wall = await createWall(workspace, { name: form.name, start: { x: Number(form.startX), z: Number(form.startZ) }, end: { x: Number(form.endX), z: Number(form.endZ) }, ...dimensions })
+      setWalls((current) => [...current, wall])
+      setDirty(true)
+      setSelectedWallId(wall.id)
+      setForm(emptyForm)
+      setShowAdd(false)
     })
   }
 
   async function connect(event: React.FormEvent) {
     event.preventDefault()
-    if (clearingRef.current || !selectedWallId || !connection.targetWallId) return
-    await trackWallRequest(async () => {
-      try { setWalls(await connectWalls(selectedWallId, connection)); setError('') }
-      catch (e) { setError(`Could not connect walls: ${String(e)}`); try { await reload() } catch { /* Keep error visible. */ } }
+    if (!selectedWallId || !connection.targetWallId) return
+    await runWallEdit('Could not connect walls', async (workspace) => {
+      setWalls(await connectWalls(workspace, selectedWallId, connection))
+      setDirty(true)
     })
   }
 
   async function saveWall(event: React.FormEvent) {
     event.preventDefault()
-    if (!selectedWall || clearingRef.current || deleting) return
+    if (!selectedWall) return
     const dimensions = parseWallDimensions(edit)
     if (!dimensions) { setError(dimensionError); return }
     const next = { ...selectedWall, start: { x: Number(edit.startX), z: Number(edit.startZ) }, end: { x: Number(edit.endX), z: Number(edit.endZ) }, ...dimensions }
@@ -270,48 +316,127 @@ export default function BuilderPage() {
   }
 
   async function removeSelectedWall() {
-    if (!selectedWall || clearingRef.current || deleting || pendingRef.current) return
+    if (!selectedWall || editorBlocked || wallBusyRef.current || pendingRef.current) return
     const { id, name } = selectedWall
     if (!window.confirm(`Delete "${name}"? This cannot be undone.`)) return
-    setDeleting(true)
-    try {
-      await deleteWall(id)
-      setWalls((current) => current.filter((wall) => wall.id !== id))
-      setSelectedWallId((current) => current === id ? null : current)
-      setConnection((current) => current.targetWallId === id ? { ...current, targetWallId: '' } : current)
-      setError('')
-    } catch (e) {
-      setError(`Could not delete wall: ${String(e)}`)
-    } finally {
-      setDeleting(false)
-    }
+    await runWallEdit('Could not delete wall', async (workspace) => {
+      setDeleting(true)
+      try {
+        await deleteWall(workspace, id)
+        setWalls((current) => current.filter((wall) => wall.id !== id))
+        setSelectedWallId((current) => current === id ? null : current)
+        setConnection((current) => current.targetWallId === id ? { ...current, targetWallId: '' } : current)
+        setDirty(true)
+      } finally { setDeleting(false) }
+    })
   }
 
   async function clearAll() {
-    if (!canClear || clearingRef.current || pendingRef.current || savingDraftRef.current) return
+    if (!canClear || wallBusyRef.current || projectBusyRef.current || pendingRef.current) return
     if (!window.confirm('Clear all placed objects and discard any unfinished drawing? This cannot be undone.')) return
-    clearingRef.current = true
-    setClearing(true)
-    try {
-      await clearWalls()
-      setWalls([])
-      setSelectedWallId(null)
-      setConnection(emptyConnection)
-      resetDrawing()
-      setError('')
-    } catch (e) {
-      setError(`Could not clear all objects: ${String(e)}`)
-    } finally {
-      clearingRef.current = false
-      setClearing(false)
-    }
+    await runWallEdit('Could not clear all objects', async (workspace) => {
+      setClearing(true)
+      try {
+        await clearWalls(workspace)
+        if (walls.length > 0) setDirty(true)
+        setWalls([])
+        setSelectedWallId(null)
+        setConnection(emptyConnection)
+        resetDrawing()
+      } finally { setClearing(false) }
+    })
+  }
+
+  function selectWall(id: string | null) {
+    if (projectBusyRef.current || wallBusyRef.current || pendingRef.current) return
+    setSelectedWallId(id)
+  }
+
+  async function runProjectAction(progress: string, label: string, action: () => Promise<void>) {
+    if (projectBusyRef.current || wallBusyRef.current || pendingRef.current) return
+    projectBusyRef.current = true
+    setProjectBusy(progress)
+    setError('')
+    try { await action() }
+    catch (cause) { reportError(label, cause) }
+    finally { projectBusyRef.current = false; setProjectBusy('') }
+  }
+
+  function applyProject(id: string, nextProject: ProjectSummary | null, nextWalls: Wall[]) {
+    setWorkspaceId(id)
+    setProject(nextProject)
+    setProjectName(nextProject?.name ?? '')
+    setWalls(nextWalls)
+    setDirty(false)
+    setSelectedWallId(null)
+    setConnection(emptyConnection)
+    setShowAdd(false)
+    setForm(emptyForm)
+    resetDrawing()
+  }
+
+  function saveCurrentProject(asNew: boolean) {
+    const name = projectName.trim()
+    if (!workspaceId || !name || drawing || (!asNew && !project)) return
+    void runProjectAction('Saving project…', 'Could not save project', async () => {
+      const saved = asNew || !project
+        ? await saveNewProject(workspaceId, name)
+        : await saveProject(workspaceId, project.id, name, project.revision)
+      setProject(saved)
+      setProjectName(saved.name)
+      setDirty(false)
+      setProjects((current) => current && [...current.filter((item) => item.id !== saved.id), saved]
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)))
+      setOpenId(saved.id)
+    })
+  }
+
+  function listSavedProjects() {
+    void runProjectAction('Loading project list…', 'Could not list saved projects', async () => {
+      const listed = await getProjects()
+      setProjects(listed)
+      setOpenId((current) => listed.some((item) => item.id === current) ? current : listed[0]?.id ?? '')
+    })
+  }
+
+  const committedFields = selectedWall && wallFields(selectedWall)
+  const pendingWallForm = committedFields && fieldKeys.some((key) => edit[key] !== committedFields[key])
+  const unsaved = dirty || drawing || pendingWallForm || showAdd
+    || projectName.trim() !== (project?.name ?? '')
+
+  function openSavedProject() {
+    if (!openId) return
+    void runProjectAction('Opening project…', 'Could not open project', async () => {
+      if (unsaved && !window.confirm('Replace this workspace and discard unsaved changes?')) return
+      if (workspaceId) {
+        try {
+          const opened = await openProject(workspaceId, openId)
+          applyProject(workspaceId, opened.project, opened.walls)
+          return
+        } catch (cause) {
+          if (!(cause instanceof ApiError && cause.code === 'workspace_unavailable')) throw cause
+          setWorkspaceId(null)
+        }
+      }
+      const { workspaceId: id } = await createWorkspace()
+      const opened = await openProject(id, openId)
+      applyProject(id, opened.project, opened.walls)
+    })
+  }
+
+  function startEmptyWorkspace() {
+    void runProjectAction('Starting workspace…', 'Could not start workspace', async () => {
+      if (unsaved && !window.confirm('Discard the unsaved changes shown here and start empty?')) return
+      const { workspaceId: id } = await createWorkspace()
+      applyProject(id, null, [])
+    })
   }
 
   return <div className={`builder ${panelOpen ? 'panel-open' : 'panel-closed'}`}>
     <section ref={viewportRef} tabIndex={-1} className={`viewport${drawing ? ' viewport-drawing' : ''}`} aria-label={`${view} building viewport`}>
-      <Canvas camera={camera} onPointerMissed={() => !drawing && setSelectedWallId(null)}>
-        <Scene view={view} walls={walls} selectedWallId={selectedWallId} onSelectWall={setSelectedWallId} onDeselectWall={() => !drawing && setSelectedWallId(null)}
-          drawing={draft ? { draft, dimensions: draftDimensions, adjusting, parallel: parallel || shiftHeld, saving: savingDraft || clearing, targets: snapTargets, onPlace: addDraftPoint } : undefined} />
+      <Canvas camera={camera} onPointerMissed={() => !drawing && selectWall(null)}>
+        <Scene view={view} walls={walls} selectedWallId={selectedWallId} onSelectWall={selectWall} onDeselectWall={() => !drawing && selectWall(null)}
+          drawing={draft ? { draft, dimensions: draftDimensions, adjusting, parallel: parallel || shiftHeld, saving: editorBlocked || wallBusy, targets: snapTargets, onPlace: addDraftPoint } : undefined} />
       </Canvas>
       {adjusting && <div className="dimension-adjust-overlay">
         <div className="dimension-adjust-readout">
@@ -340,6 +465,33 @@ export default function BuilderPage() {
       <div className="sidebar-body">
         {error && <p className="error" role="alert">{error}</p>}
 
+        <section className="panel-section" aria-labelledby="builder-project">
+          <h2 id="builder-project">Project</h2>
+          <p className="project-status" role="status">{projectBusy || (!workspaceId
+            ? 'No active workspace. Open a saved project or start empty.'
+            : `${project ? `${project.name} · Revision ${project.revision}` : 'New workspace'} · ${unsaved ? 'Unsaved changes' : project ? 'Saved' : 'Not saved'}`)}</p>
+          {workspaceId ? <>
+            <label className="field">Project name<input className="input" value={projectName} disabled={projectBlocked}
+              onChange={(e) => setProjectName(e.target.value)} placeholder="e.g. Ground floor sketch" /></label>
+            <div className="form-grid">
+              <button type="button" className="btn btn-primary" disabled={projectBlocked || !project || !projectName.trim() || drawing} onClick={() => saveCurrentProject(false)}>Save</button>
+              <button type="button" className="btn" disabled={projectBlocked || !projectName.trim() || drawing} onClick={() => saveCurrentProject(true)}>Save New</button>
+            </div>
+            <p className="wall-hint">{drawing ? 'Finish or cancel the drawing before saving the project.'
+              : pendingWallForm ? 'Apply the wall edit before saving it to the project.'
+                : 'Wall edits stay in this tab until you save the project.'}</p>
+          </> : !projectBusy && <button type="button" className="btn btn-block" onClick={startEmptyWorkspace}>Start empty</button>}
+          <button type="button" className="btn btn-block" disabled={projectBlocked} onClick={listSavedProjects}>{projects === null ? 'Browse saved projects' : 'Refresh saved projects'}</button>
+          {projects?.length === 0 && <p className="wall-hint">No saved projects yet.</p>}
+          {projects && projects.length > 0 && <>
+            <label className="field">Saved project<select className="select" value={openId} disabled={projectBlocked} onChange={(e) => setOpenId(e.target.value)}>
+              {projects.map((item) => <option key={item.id} value={item.id}>{item.name} · Rev {item.revision} · {item.id.slice(0, 8)}</option>)}
+            </select></label>
+            <button type="button" className="btn btn-block" disabled={projectBlocked || !openId} onClick={openSavedProject}>Open</button>
+          </>}
+        </section>
+
+        <fieldset className="builder-wall-tools" aria-label="Wall tools" disabled={editorBlocked || wallBusy}>
         <section className="panel-section">
           <button type="button" className="btn btn-primary btn-block" aria-pressed={drawing} disabled={savingDraft || clearing} onClick={drawing ? cancelDrawing : startDrawing}>Draw wall</button>
           {draft ? <div className="wall-form">
@@ -351,7 +503,7 @@ export default function BuilderPage() {
             <p className="wall-hint">Hold <kbd>Shift</kbd> or toggle Parallel sides to draw from both ends of the last wall.</p>
              <p className="wall-hint">Green means snapped. Snapping to an existing wall copies its height and thickness.</p>
             <div className="form-grid">
-               <button type="button" className="btn btn-primary" disabled={!draft.segments.length || savingDraft || clearing} onClick={finishDrawing}>{savingDraft ? 'Saving…' : 'Finish (Enter)'}</button>
+                <button type="button" className="btn btn-primary" disabled={!draft.segments.length || savingDraft || clearing} onClick={finishDrawing}>{savingDraft ? 'Finishing…' : 'Finish (Enter)'}</button>
                <button type="button" className="btn" disabled={savingDraft || clearing} onClick={cancelDrawing}>Cancel (Esc)</button>
             </div>
           </div> : <button type="button" className="btn btn-block" onClick={() => setShowAdd((value) => !value)}>{showAdd ? 'Cancel' : '+ Add wall by coordinates'}</button>}
@@ -367,7 +519,7 @@ export default function BuilderPage() {
           <h2>Walls <span className="count">{walls.length}</span></h2>
           {walls.length === 0
             ? <p className="empty">No walls yet. Add your first wall to see it on the grid.</p>
-            : <ul className="wall-list">{walls.map((wall) => <li key={wall.id}><button type="button" disabled={drawing} className={selectedWallId === wall.id ? 'selected' : ''} onClick={() => setSelectedWallId(wall.id)}><span>{wall.name}</span><small>{wall.length.toFixed(2)} m</small></button></li>)}</ul>}
+            : <ul className="wall-list">{walls.map((wall) => <li key={wall.id}><button type="button" disabled={drawing} className={selectedWallId === wall.id ? 'selected' : ''} onClick={() => selectWall(wall.id)}><span>{wall.name}</span><small>{wall.length.toFixed(2)} m</small></button></li>)}</ul>}
           <button type="button" className="btn btn-danger btn-block" disabled={!canClear} onClick={clearAll}>{clearing ? 'Clearing…' : 'Clear all'}</button>
         </section>
 
@@ -383,7 +535,7 @@ export default function BuilderPage() {
           <form onSubmit={saveWall} className="wall-form">
             <h3>Edit geometry <span>(metres)</span></h3>
             <div className="form-grid">{fieldKeys.map((key) => <label key={key} className="field">{fieldLabels[key]}<input className="input" type="number" step="any" required value={edit[key]} onChange={(e) => setEdit({ ...edit, [key]: e.target.value })} /></label>)}</div>
-             <button type="submit" className="btn btn-primary btn-block" disabled={deleting || clearing}>Save wall</button>
+              <button type="submit" className="btn btn-primary btn-block" disabled={deleting || clearing}>Apply wall edit</button>
              <button type="button" className="btn btn-danger btn-block" disabled={deleting || clearing} onClick={removeSelectedWall}>{deleting ? 'Deleting…' : 'Delete wall'}</button>
           </form>
 
@@ -408,6 +560,7 @@ export default function BuilderPage() {
              <button type="submit" className="btn btn-block" disabled={clearing}>Connect</button>
           </form>}
         </section>}
+        </fieldset>
       </div>
     </aside>
   </div>

@@ -52,15 +52,18 @@ test('wall API uses DTOs and the expected routes and methods', async () => {
     return { ok: true, json: async () => url.endsWith('/connections') || url.endsWith('/draft') || init?.method === undefined ? [fixture] : fixture }
   }
   try {
-    assert.deepEqual(await getWalls(), [fixture])
-    assert.equal((await createWall(fixture)).id, 'a')
-    await updateWall('a', fixture)
-    await connectWalls('a', { endpoint: 'end', targetWallId: 'b', targetEndpoint: 'start' })
-    await deleteWall('a')
-    assert.deepEqual(await createWallDraft([fixture]), [fixture])
-    await clearWalls()
+    const workspace = 'tab'
+    assert.deepEqual(await getWalls(workspace), [fixture])
+    assert.equal((await createWall(workspace, fixture)).id, 'a')
+    await updateWall(workspace, 'a', fixture)
+    await connectWalls(workspace, 'a', { endpoint: 'end', targetWallId: 'b', targetEndpoint: 'start' })
+    await deleteWall(workspace, 'a')
+    assert.deepEqual(await createWallDraft(workspace, [fixture]), [fixture])
+    await clearWalls(workspace)
+    const base = '/api/workspaces/tab/walls'
     assert.deepEqual(calls.map(({ url, method }) => [url, method]), [
-      ['/api/walls', 'GET'], ['/api/walls', 'POST'], ['/api/walls/a', 'PUT'], ['/api/walls/a/connections', 'POST'], ['/api/walls/a', 'DELETE'], ['/api/walls/draft', 'POST'], ['/api/walls', 'DELETE']
+      [base, 'GET'], [base, 'POST'], [`${base}/a`, 'PUT'], [`${base}/a/connections`, 'POST'],
+      [`${base}/a`, 'DELETE'], [`${base}/draft`, 'POST'], [base, 'DELETE'],
     ])
     assert.equal(calls[2].body.end.x, 4)
     assert.deepEqual(calls[5].body, [fixture])
@@ -71,8 +74,8 @@ test('API errors reject instead of treating invalid results as success', async (
   const original = globalThis.fetch
   globalThis.fetch = async () => ({ ok: false, status: 400, text: async () => 'Invalid wall' })
   try {
-    await assert.rejects(getWalls(), /Invalid wall/)
-    await assert.rejects(clearWalls(), /Invalid wall/)
+    await assert.rejects(getWalls('tab'), /Invalid wall/)
+    await assert.rejects(clearWalls('tab'), /Invalid wall/)
   }
   finally { globalThis.fetch = original }
 })

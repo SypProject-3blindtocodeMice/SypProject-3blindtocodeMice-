@@ -36,8 +36,9 @@ The [model schema](../docs/MODEL_SCHEMA.md#what-goes-into-sprint-3-storage)
 explains why this migration omits storeys, rooms, openings, polygon walls, and
 derived meshes.
 
-The API does not create or migrate databases at startup, and the wall endpoints
-still use in-memory storage. Save/Open is separate from this migration.
+The API does not create or migrate databases at startup. Run the migration
+command above once before using the builder's project Save/Open controls. You
+can still edit in memory before provisioning the database.
 
 The Development default lives in `FurnaView.Api/appsettings.Development.json`.
 Override it with the `ConnectionStrings__ProjectDatabase` environment variable
@@ -62,7 +63,39 @@ instances need to share saved projects, reassess with PostgreSQL rather than
 sharing the SQLite file over a network drive. This change does not configure a
 deployment.
 
+## Workspaces and saved projects
+
+The builder creates a workspace for each tab and uses only that workspace's
+wall routes. Editing, drawing, and Clear All change the workspace, not the
+saved project. Use **Save New** to name and create a project, **Save** to
+update the current project, and **Browse saved projects → Open** to restore
+a saved project in the tab.
+
+| Request | Result |
+|---|---|
+| `POST /api/workspaces` | `201` with `{ "workspaceId": "…" }` for a new empty workspace. |
+| `GET /api/projects` | A list of summaries (`id`, `name`, `revision`), without geometry. |
+| `POST /api/workspaces/{workspaceId}/projects` with `{ "name": "…" }` | `201` with the newly saved summary; that project becomes current in the workspace. |
+| `POST /api/workspaces/{workspaceId}/projects/{projectId}/open` | `{ project, walls }` from the saved model, restored by ID without snapping. |
+| `PUT /api/workspaces/{workspaceId}/projects/{projectId}` with `{ "name": "…", "expectedRevision": 1 }` | The updated summary with the next revision, or `409` if the revision is stale. |
+
+Save validates and replaces the full saved snapshot in one transaction. If a
+save fails, the previous saved model and working edits remain unchanged. After
+a revision conflict, reopen the saved version or use **Save New** to keep your
+current edits as a separate project.
+
+Workspaces live in memory, expire after two idle hours, and are limited to
+128 per API instance. An expired or unknown workspace returns `404` with
+`code: "workspace_unavailable"`; it cannot access or change the legacy shared
+wall store. After a restart, open a saved project in a new workspace: unsaved
+edits do not survive. This prototype does not have accounts or access control;
+workspace IDs isolate editing sessions, not users' permissions.
+
 ## Wall contract
+
+The routes below show the legacy shared prototype API. Substitute
+`/api/workspaces/{workspaceId}/walls` for `/api/walls` to make the same
+requests in an isolated workspace. The builder does not access the legacy API.
 
 `GET /api/walls`, `GET /api/walls/{id}`, `POST /api/walls`, and
 `PUT /api/walls/{id}` exchange JSON DTOs, not the internal `Wall` class.
@@ -91,6 +124,5 @@ Connecting snaps the chosen endpoint onto a target wall endpoint, sharing its
 anchor identity. Moving a wall through PUT moves its shared anchors, hence also
 the attached endpoints of neighboring walls. The server rejects moves or
 connections that collapse any wall; it does not solve room closure, wall
-intersection, perpendicularity or other CAD constraints. Anchor positions are
-held in memory and are lost when the server restarts. One service-wide lock
+intersection, perpendicularity or other CAD constraints. A lock per wall model
 protects validation and updates across connected walls.

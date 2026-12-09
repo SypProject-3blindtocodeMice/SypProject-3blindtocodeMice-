@@ -34,6 +34,9 @@ public static class Setup
             });
             builder.Services.AddSingleton<IWallRepository, InMemoryWallRepository>();
             builder.Services.AddSingleton<IWallService, WallService>();
+            builder.Services.AddSingleton(TimeProvider.System);
+            builder.Services.AddSingleton<WallWorkspaceStore>();
+            builder.Services.AddScoped<ProjectStorageService>();
             return builder;
         }
     }
@@ -43,6 +46,7 @@ public static class Setup
         public IEndpointRouteBuilder RegisterApiEndpoints()
         {
             app.RegisterWallEndpoints();
+            app.RegisterProjectEndpoints();
             return app;
         }
     }
