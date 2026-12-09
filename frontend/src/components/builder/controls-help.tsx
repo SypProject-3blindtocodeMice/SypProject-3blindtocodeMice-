@@ -4,7 +4,7 @@ import './controls-help-style.css'
 
 type Control = { keys: string[]; action: string }
 
-const keyboardKeys = ['Shift', '←', '→', '↑', '↓']
+const keyboardKeys = ['Shift', 'Ctrl', 'Z', 'Y', '←', '→', '↑', '↓']
 
 const pointerControls: Control[] = [
   { keys: ['Left-drag'], action: 'Orbit the camera' },
@@ -27,6 +27,8 @@ const keyboardControls: Control[] = [
   { keys: ['Shift', '→'], action: 'Turn right' },
   { keys: ['Shift', '↑'], action: 'Tilt back' },
   { keys: ['Shift', '↓'], action: 'Tilt forward' },
+  { keys: ['Ctrl', 'Z'], action: 'Undo' },
+  { keys: ['Ctrl', 'Y'], action: 'Redo' }
 ]
 
 function ControlRow({ control, className }: { control: Control; className?: string }) {
