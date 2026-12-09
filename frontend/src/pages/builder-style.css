@@ -200,6 +200,15 @@
   gap: 0.625rem;
 }
 
+.wall-tool-choice .btn {
+  white-space: normal;
+}
+
+.wall-tool-choice .btn[aria-pressed="true"] {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+
 /* Wall list */
 .wall-list {
   display: grid;

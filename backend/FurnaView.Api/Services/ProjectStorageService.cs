@@ -1,4 +1,5 @@
 using FurnaView.Api.DTOs.Projects;
+using FurnaView.Api.DTOs.Walls;
 using FurnaView.Api.Models;
 using FurnaView.Api.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -28,10 +29,35 @@ internal sealed class ProjectStorageService(ProjectDbContext db)
         var byId = anchors.ToDictionary(row => row.Id, row => new Anchor(row.Id, row.X, row.Z));
         var restored = walls.Select(row => new Wall(row.Id, row.Name, byId[row.StartAnchorId], byId[row.EndAnchorId],
             row.Height, row.Thickness, row.TiltDegrees)).ToArray();
+        var polygonRows = await db.PolygonWalls.AsNoTracking().Where(row => row.ProjectId == id)
+            .OrderBy(row => row.Id).ToArrayAsync(ct);
+        var cornerRows = await db.PolygonCorners.AsNoTracking().Where(row => row.ProjectId == id)
+            .OrderBy(row => row.Index).ToArrayAsync(ct);
+        var cornersByWall = cornerRows.ToLookup(row => row.PolygonWallId);
+        var polygons = new List<PolygonWall>(polygonRows.Length);
+        var usedIds = walls.Select(row => row.Id).ToHashSet();
+        for (var i = 0; i < polygonRows.Length; i++)
+        {
+            var row = polygonRows[i];
+            var corners = cornersByWall[row.Id].ToArray();
+            try
+            {
+                if (!usedIds.Add(row.Id)) throw new WallValidationException("A wall ID must be unique within the project.");
+                if (corners.Where((corner, index) => corner.Index != index).Any())
+                    throw new WallValidationException("The saved corner order has a gap.");
+                polygons.Add(PolygonWallService.Validate(row.Id, new PolygonWallEdit(row.Name, row.Height,
+                    corners.Select(corner => new PolygonCornerInput(corner.X, corner.Z)).ToArray())));
+            }
+            catch (WallValidationException invalid)
+            {
+                return InvalidModel([new ModelValidationIssue($"polygonWalls[{i}]", invalid.Message)]);
+            }
+        }
         await transaction.CommitAsync(ct);
 
         workspace.Project = Summary(project);
-        return Results.Ok(new OpenProjectResponse(workspace.Project, workspace.Walls.ReplaceAll(restored)));
+        workspace.PolygonWalls.ReplaceAll(polygons);
+        return Results.Ok(new OpenProjectResponse(workspace.Project, workspace.Walls.ReplaceAll(restored), polygons));
     }
 
     public async Task<IResult> SaveAsync(WallWorkspace workspace, string? name, Guid? id, long? expectedRevision, CancellationToken ct)
@@ -45,6 +71,7 @@ internal sealed class ProjectStorageService(ProjectDbContext db)
 
         var projectId = id ?? Guid.NewGuid();
         var wallResponses = workspace.Walls.GetAll();
+        var polygons = workspace.PolygonWalls.GetAll(); // Already validated under the same workspace lock.
         var anchors = wallResponses.SelectMany(wall => new[]
             {
                 new ProjectAnchorRecord { ProjectId = projectId, Id = wall.StartAnchorId, X = wall.Start.X, Z = wall.Start.Z },
@@ -77,12 +104,21 @@ internal sealed class ProjectStorageService(ProjectDbContext db)
             project.Name = projectName;
             project.Revision = checked(project.Revision + 1);
 
-            // Replace the entire snapshot in one transaction, respecting the endpoint foreign keys.
+            // Replace the entire snapshot in one transaction. Polygon corners cascade with their owning wall.
             await db.Walls.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
             await db.Anchors.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
+            await db.PolygonWalls.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
         }
         db.Anchors.AddRange(anchors);
         db.Walls.AddRange(walls);
+        db.PolygonWalls.AddRange(polygons.Select(wall => new ProjectPolygonWallRecord
+        {
+            ProjectId = projectId, Id = wall.Id, Name = wall.Name, Height = wall.Height
+        }));
+        db.PolygonCorners.AddRange(polygons.SelectMany(wall => wall.Outline.Select((point, index) => new ProjectPolygonCornerRecord
+        {
+            ProjectId = projectId, PolygonWallId = wall.Id, Index = index, X = point.X, Z = point.Z
+        })));
         try
         {
             await db.SaveChangesAsync(ct);

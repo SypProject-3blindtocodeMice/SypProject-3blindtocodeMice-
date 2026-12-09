@@ -32,9 +32,10 @@ applied. Run it again after pulling new migrations. The initial migration create
 (starting at 1). Each straight wall stores its dimensions, tilt, and ordered
 endpoint IDs. A shared anchor stores its coordinates once per project, and the
 database rejects endpoints that are missing or belong to another project.
-The [model schema](../docs/MODEL_SCHEMA.md#what-goes-into-sprint-3-storage)
-explains why this migration omits storeys, rooms, openings, polygon walls, and
-derived meshes.
+The `AddProjectPolygonWalls` migration adds `PolygonWalls` and `PolygonCorners`
+without changing the original tables. Each corner is stored with its index
+within that wall, so Open can restore the outline in the same order. No storeys,
+rooms, openings, or derived meshes are stored.
 
 The API does not create or migrate databases at startup. Run the migration
 command above once before using the builder's project Save/Open controls. You
@@ -76,10 +77,10 @@ a saved project in the tab.
 | `POST /api/workspaces` | `201` with `{ "workspaceId": "…" }` for a new empty workspace. |
 | `GET /api/projects` | A list of summaries (`id`, `name`, `revision`), without geometry. |
 | `POST /api/workspaces/{workspaceId}/projects` with `{ "name": "…" }` | `201` with the newly saved summary; that project becomes current in the workspace. |
-| `POST /api/workspaces/{workspaceId}/projects/{projectId}/open` | `{ project, walls }` from the saved model, restored by ID without snapping. |
+| `POST /api/workspaces/{workspaceId}/projects/{projectId}/open` | `{ project, walls, polygonWalls }` from the saved model, restored by ID without snapping. |
 | `PUT /api/workspaces/{workspaceId}/projects/{projectId}` with `{ "name": "…", "expectedRevision": 1 }` | The updated summary with the next revision, or `409` if the revision is stale. |
 
-Save validates and replaces the full saved snapshot in one transaction. If a
+Save replaces the full validated snapshot, including both wall types, in one transaction. If a
 save fails, the previous saved model and working edits remain unchanged. After
 a revision conflict, reopen the saved version or use **Save New** to keep your
 current edits as a separate project.
@@ -126,3 +127,26 @@ the attached endpoints of neighboring walls. The server rejects moves or
 connections that collapse any wall; it does not solve room closure, wall
 intersection, perpendicularity or other CAD constraints. A lock per wall model
 protects validation and updates across connected walls.
+
+### Polygon walls
+
+The separate **Polygon wall** tool draws on the 2D plan. Place at least three
+corners, set the height, and click the first corner or choose **Finish outline**.
+Select the wall and drag a blue corner in 2D to change its outline. Both views
+draw the accepted outline; no corners are attached to neighboring walls.
+
+The workspace-only collection `/api/workspaces/{workspaceId}/polygon-walls`
+supports `GET` and `POST`; add `/{id}` for `GET`, `PUT`, or `DELETE`. Create
+and edit accept, for example:
+
+```json
+{"name":"Tapered wall","height":2.5,"outline":[{"x":0,"z":0},{"x":4,"z":0},{"x":4,"z":0.2},{"x":0,"z":0.6}]}
+```
+
+The response adds a stable `id`. The outline closes implicitly from the last
+corner to the first: do not repeat it. The backend accepts one simple outline
+of 3–128 corners and a positive height; it rejects missing values, coincident
+corners, crossing or overlapping edges, and degenerate outlines. Failed edits
+leave the last accepted wall unchanged. `DELETE /api/workspaces/{workspaceId}/walls`
+clears both wall types in that workspace in one operation; the legacy shared
+route continues to handle straight walls only.

@@ -6,6 +6,7 @@ namespace FurnaView.Api.Services;
 internal sealed class WallWorkspace
 {
     public WallService Walls { get; } = new(new InMemoryWallRepository());
+    public PolygonWallService PolygonWalls { get; } = new();
     public ProjectSummary? Project { get; set; }
 }
 
