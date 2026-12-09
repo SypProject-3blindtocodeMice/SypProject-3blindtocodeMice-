@@ -1,16 +1,19 @@
 import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { parseEnv } from 'node:util'
 
 const windows = process.platform === 'win32'
+const backendEnv = loadBackendEnv()
 const commands = [
-  ['backend', 'dotnet', ['run', '--project', 'backend/FurnaView.Api', '--no-launch-profile', '--urls', 'http://localhost:5080']],
+  ['backend', 'dotnet', ['run', '--project', 'backend/FurnaView.Api', '--no-launch-profile', '--urls', 'http://localhost:5080'], backendEnv],
   ['frontend', 'npm', ['run', 'dev', '--prefix', 'frontend']],
 ]
 
 let stopping = false
-const children = commands.map(([name, command, args]) => {
+const children = commands.map(([name, command, args, env]) => {
   // Windows needs a shell to launch npm; these command strings contain no user input.
   const child = spawn(windows ? [command, ...args].join(' ') : command, windows ? [] : args, {
-    stdio: 'inherit', shell: windows, detached: !windows,
+    stdio: 'inherit', shell: windows, detached: !windows, env,
   })
 
   child.on('error', (error) => {
@@ -26,6 +29,17 @@ const children = commands.map(([name, command, args]) => {
 
   return child
 })
+
+function loadBackendEnv() {
+  let local = {}
+  try {
+    local = parseEnv(readFileSync(new URL('../.env', import.meta.url), 'utf8'))
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  // Let explicitly exported variables override local settings without passing .env to Vite.
+  return { ASPNETCORE_ENVIRONMENT: 'Development', ...local, ...process.env }
+}
 
 function stop(code = 0) {
   if (stopping) return
