@@ -52,7 +52,9 @@ export default function ControlsHelp({ view }: { view: ViewMode }) {
   // Camera gestures vary by mode; wall keyboard shortcuts are shared.
   const activePointerControls = view === '2D'
     ? [
-        { keys: ['Left-drag'], action: 'Pan the floor plan' },
+        { keys: ['Left-drag on a wall'], action: 'Move the wall' },
+        { keys: ['Drag a blue corner'], action: 'Reshape the selected polygon wall' },
+        { keys: ['Left-drag empty space', 'Right-drag'], action: 'Pan the floor plan' },
         { keys: ['Scroll'], action: 'Zoom in and out' },
       ]
     : pointerControls
@@ -99,7 +101,7 @@ export default function ControlsHelp({ view }: { view: ViewMode }) {
           {activeTouchControls.map((control) => <ControlRow key={`touch-${control.action}`} control={control} className="only-touch" />)}
           {keyboardControls.map((control) => <ControlRow key={control.action} control={control} className="only-keyboard" />)}
         </ul>
-        <p>Select a wall first to move, turn or tilt it. On touch screens, use the Edit geometry form.</p>
+        <p>Wall properties are available for both wall types. Keyboard shortcuts apply to the selected straight wall.</p>
       </div>
     </div>
   )

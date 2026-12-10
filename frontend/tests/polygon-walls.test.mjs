@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createPolygonWall, deletePolygonWall, updatePolygonWall } from '../src/api/polygon-walls.ts'
 import { ApiError, openProject } from '../src/api/projects.ts'
-import { movePolygonCorner } from '../src/model/polygon-wall.ts'
+import { movePolygonCorner, translatePolygonOutline } from '../src/model/polygon-wall.ts'
 
 const wall = { id: 'poly/1', name: 'Tapered wall', height: 2.5,
   outline: [{ x: 0, z: 0 }, { x: 4, z: 0 }, { x: 4, z: 0.2 }, { x: 0, z: 0.6 }] }
@@ -12,6 +12,13 @@ test('moving an outline corner does not reorder or mutate the accepted outline',
   const edited = movePolygonCorner(wall.outline, 2, point)
   assert.deepEqual(edited, [wall.outline[0], wall.outline[1], point, wall.outline[3]])
   assert.equal(wall.outline[2].z, 0.2)
+})
+
+test('moving an entire polygon keeps corner order, shape and the original outline', () => {
+  const outline = [{ x: 0, z: 0 }, { x: 3, z: 0 }, { x: 1, z: 1 }, { x: 0, z: 2 }]
+  const moved = translatePolygonOutline(outline, -2, 3)
+  assert.deepEqual(moved, [{ x: -2, z: 3 }, { x: 1, z: 3 }, { x: -1, z: 4 }, { x: -2, z: 5 }])
+  assert.deepEqual(outline[2], { x: 1, z: 1 })
 })
 
 test('polygon mutations use the active tab and Open returns the outline in saved order', async (t) => {

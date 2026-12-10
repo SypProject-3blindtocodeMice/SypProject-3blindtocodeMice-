@@ -21,7 +21,7 @@ The builder opens in **2D**. The blue button in the bottom-right corner shows th
 
 | Action | 2D mouse | 2D touch | 3D mouse | 3D touch |
 | --- | --- | --- | --- | --- |
-| Pan (slide the view sideways) | Left- or right-drag | Drag with one finger | Right-drag | Drag with two fingers |
+| Pan (slide the view sideways) | Left-drag empty space or right-drag | Drag with one finger away from corner handles | Right-drag | Drag with two fingers |
 | Zoom in or out | Mouse wheel | Spread fingers to zoom in; pinch together to zoom out | Mouse wheel | Spread fingers to zoom in; pinch together to zoom out |
 | Orbit (look from a different angle) | Disabled | Disabled | Left-drag | Drag with one finger |
 
@@ -35,7 +35,13 @@ Click or tap to start a wall, then place points to pin segments. Use **Shift** o
 
 ### Select and edit walls
 
-Click or tap a wall to select it, or select it from the wall list. Click or tap empty space in the viewport to deselect it. The keyboard shortcuts below apply only when a wall is selected and focus isn't in a form field. On touch screens, use **Edit geometry** in the wall editor.
+Click or tap a wall to open **Wall properties**, or select it from the wall list. Click or tap empty space in the viewport to deselect it.
+
+- In **2D**, left-drag a straight wall or the inside of a polygon wall to move it. Shared straight-wall endpoints move together. On a selected polygon wall, drag a blue corner to reshape the outline (mouse or touch). Press **Esc** to cancel a drag.
+- Use **Wall properties** to edit the name and height of either wall type, plus the endpoint coordinates, thickness and tilt of straight walls. Polygon thickness is set by its outline. Click **Apply wall edit** to keep the property changes in the workspace.
+- Use the project's **Save** or **Save New** to keep your changes for the next time you open it. Switch to **3D** to inspect the changed walls.
+
+The keyboard shortcuts below apply only when a straight wall is selected and focus isn't in a form field.
 
 Use **Clear all** below the wall list to start over. Confirming removes all placed walls and discards any unfinished drawing without changing the grid or camera. This cannot be undone.
 
@@ -73,4 +79,4 @@ Run `npm run typecheck` for a TypeScript check and `npm run build` for a product
 
 **Why doesn't resizing reset 2D zoom?** The viewport dimensions determine the camera's starting visible area. Scrolling or pinching changes a separate zoom factor. When the window changes size, the code recalculates the visible area's proportions but leaves that zoom factor alone. The 3D camera's proportions are also updated while 2D is active, so its view and ViewCube are positioned correctly when you switch back.
 
-Walls can be connected by endpoints, but this is not a validated room or complete building model. Wall data is stored only in memory and is lost when the backend restarts.
+Walls can be connected by endpoints, but this is not a validated room or complete building model. Unsaved workspace edits are stored in memory and are lost when the backend restarts.
