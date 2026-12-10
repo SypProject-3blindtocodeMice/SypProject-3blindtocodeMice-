@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FurnaView.Api.DTOs.Projects;
 using FurnaView.Api.DTOs.Walls;
+using FurnaView.Api.Models;
 using FurnaView.Api.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -58,6 +59,89 @@ public sealed class ProjectApiTests : IDisposable
         var joined = (await Walls(after, workspace)).Single(wall => wall.Id == second.Id);
         Assert.Equal(first.EndAnchorId, joined.StartAnchorId);
         Assert.Equal(new FloorPoint(5, 0), joined.Start);
+    }
+
+    [Fact]
+    public async Task WorkspaceGeometryRestorePreservesIdsConnectionsAndSavedRevision()
+    {
+        await using var app = Factory();
+        using var client = app.CreateClient();
+        await Migrate(app);
+        var workspace = await NewWorkspace(client);
+        var path = Workspace(workspace);
+        var first = await CreateWall(client, workspace, Wall("Host", 0, 0, 5, 0));
+        var connected = await CreateWall(client, workspace, Wall("Connected", 5, 0, 5, 3));
+        var separate = (await CreateWall(client, workspace, Wall("Separate", 5, 0, 8, 0))) with { StartAnchorId = Guid.NewGuid() };
+        var door = await CreateOpening(client, workspace, new("door", first.Id, 1, 0.9, 2, 0));
+        var window = await CreateOpening(client, workspace, new("window", first.Id, 3, 1, 1, 1));
+        var polygon = new PolygonWall(Guid.NewGuid(), "Polygon", 2.7, [new(0, 0), new(1, 0), new(0, 1)]);
+        var snapshot = new GeometryResult([first, connected, separate], [polygon], [door, window]);
+        var saved = await SaveNew(client, workspace, "Original");
+
+        using var cleared = await client.PutAsJsonAsync($"{path}/geometry", new GeometryResult([], [], []));
+        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+        Assert.Empty(await Walls(client, workspace));
+        Assert.Empty(await Openings(client, workspace));
+        var otherWorkspace = await NewWorkspace(client);
+        var stillSaved = await Open(client, otherWorkspace, saved.Id);
+        Assert.Equal(saved, stillSaved.Project);
+        Assert.Equal(3, stillSaved.Walls.Count);
+        Assert.Empty(stillSaved.PolygonWalls);
+
+        using var restored = await client.PutAsJsonAsync($"{path}/geometry", snapshot);
+        Assert.Equal(HttpStatusCode.OK, restored.StatusCode);
+        var geometry = await Json<GeometryResult>(restored);
+        Assert.Equal(snapshot.Walls.OrderBy(wall => wall.Id), geometry.Walls);
+        Assert.Equal(polygon.Outline, Assert.Single(geometry.PolygonWalls).Outline);
+        Assert.Equal(polygon.Id, Assert.Single(geometry.PolygonWalls).Id);
+        Assert.Equal(snapshot.Openings.OrderBy(item => item.Id), geometry.Openings);
+        using var repeat = await client.PutAsJsonAsync($"{path}/geometry", snapshot);
+        Assert.Equal(HttpStatusCode.OK, repeat.StatusCode);
+
+        using var moved = await client.PutAsJsonAsync($"{path}/walls/{first.Id}?includeWorkspaceWalls=true", Wall("Host", 0, 0, 6, 0));
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+        var walls = await Json<WallResponse[]>(moved);
+        Assert.Equal(new FloorPoint(6, 0), walls.Single(wall => wall.Id == connected.Id).Start);
+        Assert.Equal(separate, walls.Single(wall => wall.Id == separate.Id));
+        using var updated = await Update(client, workspace, saved, "Updated");
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.Equal(2, (await Json<ProjectSummary>(updated)).Revision);
+    }
+
+    [Fact]
+    public async Task InvalidWorkspaceGeometryIsRejectedWithoutReplacingAnyObjects()
+    {
+        await using var app = Factory();
+        using var client = app.CreateClient();
+        var workspace = await NewWorkspace(client);
+        var path = Workspace(workspace);
+        var host = await CreateWall(client, workspace, Wall("Host", 0, 0, 5, 0));
+        var neighbor = await CreateWall(client, workspace, Wall("Neighbor", 5, 0, 5, 3));
+        var door = await CreateOpening(client, workspace, new("door", host.Id, 1, 0.9, 2, 0));
+        using var created = await client.PostAsJsonAsync($"{path}/polygon-walls", new PolygonWallEdit("Polygon", 2.7, [new(0, 0), new(1, 0), new(0, 1)]));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var polygon = await Json<PolygonWall>(created);
+        var replacement = host with { Name = "Should not be applied" };
+        var candidate = new GeometryResult([replacement, neighbor], [polygon], [door]);
+        object[] invalid =
+        [
+            new { walls = Array.Empty<WallResponse>() },
+            candidate with { Walls = [replacement, neighbor with { Start = new FloorPoint(6, 0) }] },
+            candidate with { PolygonWalls = [polygon with { Id = host.Id }] },
+            candidate with { PolygonWalls = [polygon with { Outline = [new(0, 0), new(0, 0), new(1, 1)] }] },
+            candidate with { Openings = [door with { Width = -0.5 }] },
+            candidate with { Openings = [door with { HostWallId = polygon.Id }] },
+            candidate with { Openings = [door, door with { Id = Guid.NewGuid(), Offset = 1.1 }] },
+            candidate with { Openings = [door, door with { Offset = 3 }] }
+        ];
+        foreach (var edit in invalid)
+        {
+            using var refused = await client.PutAsJsonAsync($"{path}/geometry", edit);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Equal(new[] { host, neighbor }.OrderBy(wall => wall.Id), await Walls(client, workspace));
+            Assert.Equal(door, Assert.Single(await Openings(client, workspace)));
+            Assert.Equal(polygon.Id, Assert.Single((await client.GetFromJsonAsync<PolygonWall[]>($"{path}/polygon-walls"))!).Id);
+        }
     }
 
     [Fact]
@@ -159,6 +243,93 @@ public sealed class ProjectApiTests : IDisposable
     }
 
     [Fact]
+    public async Task DoorAndWindowPersistWhileOpeningEditsAndDeletionsStayInTheWorkspaceUntilSaved()
+    {
+        await using var app = Factory();
+        using var client = app.CreateClient();
+        await Migrate(app);
+        var editor = await NewWorkspace(client);
+        var reader = await NewWorkspace(client);
+        var host = await CreateWall(client, editor, Wall("Facade", 0, 0, 6, 0) with { Height = 3 });
+        var doorEdit = new OpeningEdit("door", host.Id, 0.5, 0.9, 2, 0);
+        var windowEdit = new OpeningEdit("window", host.Id, 3, 1.2, 1, 0.9);
+        var door = await CreateOpening(client, editor, doorEdit);
+        var window = await CreateOpening(client, editor, windowEdit);
+        Assert.Empty(await Openings(client, reader));
+        var project = await SaveNew(client, editor, "Openings");
+
+        using var edit = await client.PutAsJsonAsync($"{Workspace(editor)}/openings/{window.Id}",
+            windowEdit with { Offset = 4, SillHeight = 1.1 });
+        Assert.Equal(HttpStatusCode.OK, edit.StatusCode);
+        var movedWindow = await Json<OpeningSnapshot>(edit);
+        Assert.Equal(window with { Offset = 4, SillHeight = 1.1 }, movedWindow);
+        using var delete = await client.DeleteAsync($"{Workspace(editor)}/openings/{door.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+        Assert.Equal(new[] { door, window }.OrderBy(item => item.Id), (await Open(client, reader, project.Id)).Openings);
+
+        using var save = await Update(client, editor, project, project.Name);
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        Assert.Equal(movedWindow, Assert.Single((await Open(client, reader, project.Id)).Openings));
+        using var deleteHost = await client.DeleteAsync($"{Workspace(editor)}/walls/{host.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, deleteHost.StatusCode);
+        Assert.Empty(await Openings(client, editor));
+        Assert.Equal(movedWindow, Assert.Single(await Openings(client, reader)));
+        using var clear = await client.DeleteAsync($"{Workspace(reader)}/walls");
+        Assert.Equal(HttpStatusCode.NoContent, clear.StatusCode);
+        Assert.Empty(await Openings(client, reader));
+    }
+
+    [Fact]
+    public async Task InvalidOpeningsAndHostChangesAreRejectedWithoutMutatingSharedAnchors()
+    {
+        await using var app = Factory();
+        using var client = app.CreateClient();
+        var workspace = await NewWorkspace(client);
+        var neighbor = await CreateWall(client, workspace, Wall("Neighbor", 0, 0, 4, 0));
+        var host = await CreateWall(client, workspace, Wall("Host", 4, 0, 8, 0));
+        var target = await CreateWall(client, workspace, Wall("Short connection", 5.2, 0, 5.2, 3));
+        var tilted = await CreateWall(client, workspace, Wall("Tilted", 0, 5, 4, 5) with { TiltDegrees = 10 });
+        Assert.Equal(neighbor.EndAnchorId, host.StartAnchorId);
+        using var polygonResult = await client.PostAsJsonAsync($"{Workspace(workspace)}/polygon-walls",
+            new PolygonWallEdit("Polygon", 2.5, [new(0, 0), new(1, 0), new(0, 1)]));
+        var polygon = await Json<PolygonWall>(polygonResult);
+        var edit = new OpeningEdit("window", host.Id, 2.8, 1.2, 1, 1.5);
+        var opening = await CreateOpening(client, workspace, edit);
+        var route = $"{Workspace(workspace)}/openings";
+        foreach (var invalid in new[]
+        {
+            edit, edit with { HostWallId = tilted.Id }, edit with { HostWallId = polygon.Id },
+            edit with { HostWallId = Guid.NewGuid() }, edit with { Width = 1.3 },
+            edit with { Offset = null }, edit with { Kind = "door" }, edit with { SillHeight = 1.6 },
+        })
+        {
+            using var rejected = await client.PostAsJsonAsync(route, invalid);
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        }
+        using var moveOut = await client.PutAsJsonAsync($"{route}/{opening.Id}", edit with { Offset = 4 });
+        Assert.Equal(HttpStatusCode.BadRequest, moveOut.StatusCode);
+        Assert.Equal(opening, Assert.Single(await Openings(client, workspace)));
+        using var shorten = await client.PutAsJsonAsync($"{Workspace(workspace)}/walls/{neighbor.Id}",
+            Wall("Neighbor", 0, 0, 5.2, 0));
+        Assert.Equal(HttpStatusCode.BadRequest, shorten.StatusCode);
+        Assert.Contains("Host", (await Json<JsonElement>(shorten)).GetProperty("detail").GetString());
+        using var connect = await client.PostAsJsonAsync($"{Workspace(workspace)}/walls/{host.Id}/connections",
+            new ConnectWallRequest("start", target.Id, "start"));
+        Assert.Equal(HttpStatusCode.BadRequest, connect.StatusCode);
+        using var tip = await client.PutAsJsonAsync($"{Workspace(workspace)}/walls/{host.Id}",
+            Wall("Host", 4, 0, 8, 0) with { TiltDegrees = 1 });
+        Assert.Equal(HttpStatusCode.BadRequest, tip.StatusCode);
+        Assert.Equal(new[] { neighbor, host, target, tilted }.OrderBy(item => item.Id), await Walls(client, workspace));
+
+        using var translate = await client.PutAsJsonAsync($"{Workspace(workspace)}/walls/{host.Id}",
+            Wall("Host", 4.5, 1, 8.5, 1));
+        Assert.Equal(HttpStatusCode.OK, translate.StatusCode);
+        Assert.Equal(opening, Assert.Single(await Openings(client, workspace)));
+        var connected = (await Walls(client, workspace)).Single(wall => wall.Id == neighbor.Id);
+        Assert.Equal(new FloorPoint(4.5, 1), connected.End);
+    }
+
+    [Fact]
     public async Task IdleWorkspaceExpiresWithoutFallingBackToSharedWalls()
     {
         var clock = new TestClock();
@@ -205,6 +376,7 @@ public sealed class ProjectApiTests : IDisposable
     }
 
     private static string Workspace(Guid id) => $"/api/workspaces/{id}";
+    private sealed record GeometryResult(WallResponse[] Walls, PolygonWall[] PolygonWalls, OpeningSnapshot[] Openings);
     private static CreateWallRequest Wall(string name, double x1, double z1, double x2, double z2) =>
         new(name, new(x1, z1), new(x2, z2), 2.5, 0.15);
 
@@ -223,6 +395,16 @@ public sealed class ProjectApiTests : IDisposable
         Assert.Equal($"{Workspace(workspace)}/walls/{created.Id}", response.Headers.Location?.OriginalString);
         return created;
     }
+
+    private static async Task<OpeningSnapshot> CreateOpening(HttpClient client, Guid workspace, OpeningEdit opening)
+    {
+        using var response = await client.PostAsJsonAsync($"{Workspace(workspace)}/openings", opening);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return await Json<OpeningSnapshot>(response);
+    }
+
+    private static async Task<OpeningSnapshot[]> Openings(HttpClient client, Guid workspace) =>
+        (await client.GetFromJsonAsync<OpeningSnapshot[]>($"{Workspace(workspace)}/openings"))!;
 
     private static async Task<ProjectSummary> SaveNew(HttpClient client, Guid workspace, string name)
     {

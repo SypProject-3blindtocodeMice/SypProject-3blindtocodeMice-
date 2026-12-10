@@ -7,22 +7,26 @@ import type { PolygonWall } from '../model/polygon-wall'
 import { CameraControls } from './CameraControls'
 import { GroundGrid } from './GroundGrid'
 import type { ViewMode } from './sceneConfig'
-import { WallMesh } from './WallMesh'
 import { WallDrawing } from './WallDrawing'
-import { PolygonCornerEditor, PolygonDrawing, PolygonWallMesh } from './PolygonWall'
+import { PolygonDrawing } from './PolygonWall'
+import { PlacedWalls } from './PlacedWalls'
 import { ViewCube } from './viewcube'
 
 type SceneProps = {
   view: ViewMode
   walls: Wall[]
   polygons: PolygonWall[]
+  openings: React.ComponentProps<typeof PlacedWalls>['openings']
+  selectedOpeningId: string | null
+  onSelectOpening: (id: string) => void
+  openingPlacement?: React.ComponentProps<typeof PlacedWalls>['openingPlacement']
   selectedWallId: string | null
   onSelectWall: (id: string) => void
   onDeselectWall: () => void
   drawing?: Omit<React.ComponentProps<typeof WallDrawing>, 'view' | 'walls'>
   polygonDrawing?: React.ComponentProps<typeof PolygonDrawing>
-  polygonEditor?: Omit<React.ComponentProps<typeof PolygonCornerEditor>, 'wall'>
-  polygonDragging: boolean
+  wallEditor: React.ComponentProps<typeof PlacedWalls>['editor']
+  wallDragging: boolean
 }
 
 function SceneCameras({ view, locked }: { view: ViewMode; locked: boolean }) {
@@ -106,23 +110,21 @@ function SceneCameras({ view, locked }: { view: ViewMode; locked: boolean }) {
   )
 }
 
-export function Scene({ view, walls, polygons, selectedWallId, onSelectWall, onDeselectWall,
-  drawing, polygonDrawing, polygonEditor, polygonDragging }: SceneProps) {
-  const drawingActive = !!(drawing || polygonDrawing)
-  const selectedPolygon = polygons.find((wall) => wall.id === selectedWallId)
+export function Scene({ view, walls, polygons, openings, selectedOpeningId, onSelectOpening, openingPlacement, selectedWallId, onSelectWall, onDeselectWall,
+  drawing, polygonDrawing, wallEditor, wallDragging }: SceneProps) {
+  const drawingActive = !!(drawing || polygonDrawing || openingPlacement)
   return (
     <>
       <color attach="background" args={['#202830']} />
       <ambientLight intensity={1} />
       <directionalLight position={[8, 12, 6]} intensity={1.5} />
       <GroundGrid onDeselect={onDeselectWall} />
-      {walls.map((wall) => <WallMesh key={wall.id} wall={wall} selected={selectedWallId === wall.id} onSelect={drawingActive ? undefined : onSelectWall} />)}
-      {polygons.map((wall) => <PolygonWallMesh key={wall.id} wall={wall} selected={selectedWallId === wall.id} onSelect={drawingActive ? undefined : onSelectWall} />)}
-      <SceneCameras view={view} locked={polygonDragging || !!drawing?.adjusting} />
+      <PlacedWalls walls={walls} polygons={polygons} selectedWallId={selectedWallId} plan={view === '2D'}
+        openings={openings} selectedOpeningId={selectedOpeningId} onSelectOpening={drawingActive ? undefined : onSelectOpening}
+        openingPlacement={openingPlacement} onSelect={drawingActive ? undefined : onSelectWall} editor={wallEditor} />
+      <SceneCameras view={view} locked={wallDragging || !!drawing?.adjusting || !!openingPlacement?.adjusting} />
       {drawing && <WallDrawing {...drawing} view={view} walls={walls} />}
       {view === '2D' && polygonDrawing && <PolygonDrawing {...polygonDrawing} />}
-      {view === '2D' && !drawingActive && selectedPolygon && polygonEditor &&
-        <PolygonCornerEditor key={selectedPolygon.id} wall={selectedPolygon} {...polygonEditor} />}
     </>
   )
 }

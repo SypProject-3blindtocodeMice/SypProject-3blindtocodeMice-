@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { connectedEndpoints, moveWall, nearestEndpoint, snapCandidates, turnWall, tipWall, wallAtEndpoint } from '../src/model/wall.ts'
+import { connectedEndpoints, moveWall, nearestEndpoint, previewWallEdit, snapCandidates, turnWall, tipWall, wallAtEndpoint } from '../src/model/wall.ts'
 import { emptyDraft, placePoint } from '../src/model/wall-draft.ts'
-import { clearWalls, createWall, createWallDraft, getWalls, updateWall, connectWalls, deleteWall } from '../src/api/walls.ts'
+import { clearWalls, createWall, createWallDraft, getWalls, updateWall, updateWallAndGetWorkspaceWalls, connectWalls, deleteWall } from '../src/api/walls.ts'
 
 const fixture = { id: 'a', name: 'A', start: { x: 0, z: 0 }, end: { x: 4, z: 0 }, length: 4, height: 2.5, thickness: 0.15, tiltDegrees: 0, startAnchorId: 's', endAnchorId: 'e' }
 
@@ -16,6 +16,19 @@ test('moving and turning a wall preserve its dimensions and do not mutate other 
   assert.equal(turned.length, 4)
   assert.deepEqual(fixture.start, { x: 0, z: 0 })
   assert.equal(tipWall(fixture, 200).tiltDegrees, 90)
+})
+
+test('drag preview moves connected anchors but not unrelated coincident endpoints', () => {
+  const neighbor = { ...fixture, id: 'b', start: fixture.end, end: { x: 4, z: 3 }, startAnchorId: 'e', endAnchorId: 'n', length: 3 }
+  const unrelated = { ...neighbor, id: 'c', startAnchorId: 'u' }
+  const next = moveWall(fixture, 2, 1)
+  const preview = previewWallEdit([fixture, neighbor, unrelated], next)
+  assert.equal(preview[0], next)
+  assert.equal(preview[1].start, next.end)
+  assert.equal(preview[1].end, neighbor.end)
+  assert.equal(preview[1].length, Math.hypot(2, 2))
+  assert.equal(preview[2], unrelated)
+  assert.equal(neighbor.start, fixture.end)
 })
 
 test('endpoint snapping chooses the nearest endpoint within range', () => {
@@ -78,4 +91,12 @@ test('API errors reject instead of treating invalid results as success', async (
     await assert.rejects(clearWalls('tab'), /Invalid wall/)
   }
   finally { globalThis.fetch = original }
+})
+
+test('wall edits can return all affected workspace walls without another request', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json([fixture]))
+  assert.deepEqual(await updateWallAndGetWorkspaceWalls('tab', 'a', fixture), [fixture])
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.equal(fetch.mock.calls[0].arguments[0], '/api/workspaces/tab/walls/a?includeWorkspaceWalls=true')
+  assert.equal(fetch.mock.calls[0].arguments[1].method, 'PUT')
 })

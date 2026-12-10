@@ -27,6 +27,18 @@ public sealed class ProjectWallRecord
     public required double TiltDegrees { get; set; }
 }
 
+public sealed class ProjectOpeningRecord
+{
+    public required Guid ProjectId { get; init; }
+    public required Guid Id { get; init; }
+    public required Guid HostWallId { get; init; }
+    public required string Kind { get; init; }
+    public required double Offset { get; init; }
+    public required double Width { get; init; }
+    public required double Height { get; init; }
+    public required double SillHeight { get; init; }
+}
+
 public sealed class ProjectPolygonWallRecord
 {
     public required Guid ProjectId { get; init; }

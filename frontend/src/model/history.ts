@@ -1,4 +1,4 @@
-// Each entry stores the full state before and after one user action,
+// Each entry stores the state before and after one user action.
 
 export type HistoryEntry<T> = {
   label: string
@@ -31,10 +31,12 @@ export const canRedo = <T,>(history: History<T>) => history.future.length > 0
 
 // Add a new action. Any new action makes the redo stack invalid, so it is cleared.
 export function record<T>(history: History<T>, entry: HistoryEntry<T>, options: RecordOptions<T> = {}): History<T> {
+  if (options.isSame?.(entry.before, entry.after)) return history
   const limit = options.limit ?? historyLimit
   const window = options.mergeWindowMs ?? mergeWindowMs
   const last = history.past.at(-1)
-  const merge = last !== undefined
+  const merge = history.future.length === 0
+      && last !== undefined
       && entry.group !== undefined
       && last.group === entry.group
       && entry.time - last.time <= window

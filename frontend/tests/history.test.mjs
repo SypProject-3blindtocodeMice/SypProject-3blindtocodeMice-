@@ -47,6 +47,17 @@ test('a new action clears the redo stack', () => {
   assert.equal(canRedo(history), false)
 })
 
+test('unchanged edits do not add history or clear redo, but a new branch never merges into the old move', () => {
+  const isSame = (a, b) => a === b
+  let history = record(emptyHistory(), entry('Move', 0, 1, 0, 'keyboard:a'))
+  history = undo(record(history, entry('Move', 1, 2, 20, 'keyboard:b'))).history
+  assert.equal(record(history, entry('No change', 1, 1, 30), { isSame }), history)
+  history = record(history, entry('Move', 1, 3, 40, 'keyboard:a'), { isSame })
+  assert.equal(history.past.length, 2)
+  assert.equal(undo(history).entry.before, 1)
+  assert.equal(canRedo(history), false)
+})
+
 test('actions in the same group close together merge into one undo step', () => {
   let history = record(emptyHistory(), entry('Move', 0, 1, 0, 'move:wall-1'))
   history = record(history, entry('Move', 1, 2, 300, 'move:wall-1'))

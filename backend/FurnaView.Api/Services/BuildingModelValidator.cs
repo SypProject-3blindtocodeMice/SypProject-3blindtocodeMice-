@@ -120,9 +120,9 @@ public static class BuildingModelValidator
             }
 
             if (validOffset && validWidth && WallLength(host) is double length
-                && double.IsFinite(length) && length >= MinimumWallLength && opening.Offset + opening.Width > length)
+                && double.IsFinite(length) && length >= MinimumWallLength && opening.Offset + opening.Width - length > OpeningSnapshot.FitTolerance)
                 Report($"{path}.width", "The opening extends beyond the end of its host wall.");
-            if (validSill && validHeight && Positive(host.Height) && opening.SillHeight + opening.Height > host.Height)
+            if (validSill && validHeight && Positive(host.Height) && opening.SillHeight + opening.Height - host.Height > OpeningSnapshot.FitTolerance)
                 Report($"{path}.height", "The opening extends above its host wall.");
         }, Report);
 

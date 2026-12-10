@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="256" viewBox="0 0 128 256">
+  <defs>
+    <linearGradient id="oak">
+      <stop stop-color="#99603b"/>
+      <stop offset=".22" stop-color="#b77e50"/>
+      <stop offset=".45" stop-color="#a66c42"/>
+      <stop offset=".73" stop-color="#c08a5a"/>
+      <stop offset="1" stop-color="#9d653d"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#oak)" d="M0 0h128v256H0z"/>
+  <g fill="none" stroke="#57321e" stroke-width=".8" opacity=".34">
+    <path d="M4-4c7 47-5 75-1 116s12 52 5 148M12-4c-4 54 11 98 7 147s-11 60-7 117M26-4c2 54-7 77-1 112s9 74 5 152M36-4c-6 69 11 98 1 152s-1 89 2 112M48-4c9 64-9 111-2 158s9 72 8 106M60-4c-11 40 6 69 6 106s-13 110-2 158M72-4c7 58-9 83-2 125s11 88 8 135M84-4c-9 62 12 75 9 120s-10 87-5 144M100-4c-7 61 10 101 4 136s-5 80 1 124M115-4c4 48-10 62-4 114s10 90 4 150M124-4c-8 71 8 104-1 158s6 67 0 106"/>
+    <path d="M51 130c-1-18 2-36 5-28 3 8-3 15-5 28Zm-2 16c-4-23 4-56 8-49 6 9-5 30-8 49ZM94 200c-3-18 2-32 4-25 3 7-2 16-4 25Z"/>
+  </g>
+  <path fill="none" stroke="#ffdaad" stroke-width="1" opacity=".28" d="M8-4c5 45-4 77 3 114s7 74 2 146M22-4c6 56-3 78 2 116s-3 80-1 144M40-4c-2 62 9 101 2 146s-2 76 1 110M68-4c9 52-5 62-4 97s1 75 2 162M81-4c-5 66 8 83 7 130s-3 68 2 126M108-4c-3 53 7 84 1 123s6 95 1 138M120-4c4 47-5 79-2 116s-2 66 0 144"/>
+</svg>

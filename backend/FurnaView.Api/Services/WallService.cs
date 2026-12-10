@@ -12,6 +12,10 @@ public sealed class WallService(IWallRepository repository) : IWallService
     private readonly object _gate = new();
     private const double MinimumLength = 0.000001;
     private const double SnapDistance = 0.2; // metres; keep the drawing preview in sync
+    private readonly Action<Guid, string, double, double, double>? _checkOpenings;
+
+    internal WallService(IWallRepository repository, Action<Guid, string, double, double, double> checkOpenings)
+        : this(repository) => _checkOpenings = checkOpenings;
 
     public IReadOnlyList<WallResponse> GetAll()
     {
@@ -100,6 +104,9 @@ public sealed class WallService(IWallRepository repository) : IWallService
                 var b = Project(other.End);
                 if (!ValidLength(a.X, a.Z, b.X, b.Z))
                     throw new WallValidationException("Moving this anchor would collapse a connected wall.");
+                if (other == wall || a != Point(other.Start) || b != Point(other.End))
+                    _checkOpenings?.Invoke(other.Id, other.Name, Distance(a.X, a.Z, b.X, b.Z),
+                        other == wall ? request.Height : other.Height, other == wall ? request.TiltDegrees : other.TiltDegrees);
             }
             if (snappedStart is null) { oldStart.X = start.X; oldStart.Z = start.Z; }
             if (snappedEnd is null) { oldEnd.X = end.X; oldEnd.Z = end.Z; }
@@ -137,6 +144,8 @@ public sealed class WallService(IWallRepository repository) : IWallService
             var opposite = request.Endpoint == "start" ? wall.End : wall.Start;
             if (anchor == opposite || !ValidLength(anchor.X, anchor.Z, opposite.X, opposite.Z))
                 throw new WallValidationException("Connecting these endpoints would collapse the wall.");
+            _checkOpenings?.Invoke(wall.Id, wall.Name, Distance(anchor.X, anchor.Z, opposite.X, opposite.Z),
+                wall.Height, wall.TiltDegrees);
             if (request.Endpoint == "start") wall.Start = anchor;
             else wall.End = anchor;
             repository.Update(wall);
@@ -144,7 +153,7 @@ public sealed class WallService(IWallRepository repository) : IWallService
         }
     }
 
-    private static void Validate(string? name, FloorPoint? start, FloorPoint? end, double height, double thickness, double tilt)
+    internal static void Validate(string? name, FloorPoint? start, FloorPoint? end, double height, double thickness, double tilt)
     {
         if (string.IsNullOrWhiteSpace(name)) throw new WallValidationException("Name is required.");
         if (start is null || end is null || !Finite(start.X, start.Z, end.X, end.Z))
@@ -180,7 +189,7 @@ public sealed class WallService(IWallRepository repository) : IWallService
         double.IsFinite(Distance(x1, z1, x2, z2)) && Distance(x1, z1, x2, z2) >= MinimumLength;
     private static double Distance(double x1, double z1, double x2, double z2) =>
         Math.Sqrt(Math.Pow(x2 - x1, 2) + Math.Pow(z2 - z1, 2));
-    private static WallResponse Map(Wall wall) => new(wall.Id, wall.Name,
+    internal static WallResponse Map(Wall wall) => new(wall.Id, wall.Name,
         new(wall.Start.X, wall.Start.Z), new(wall.End.X, wall.End.Z), wall.Height,
         wall.Thickness, wall.TiltDegrees, wall.Start.Id, wall.End.Id, wall.Length);
 }
