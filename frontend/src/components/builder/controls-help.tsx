@@ -4,7 +4,7 @@ import './controls-help-style.css'
 
 type Control = { keys: string[]; action: string }
 
-const keyboardKeys = ['Ctrl', 'Shift', '←', '→', '↑', '↓']
+const keyboardKeys = ['Ctrl', 'Ctrl/⌘', 'Shift', 'Z', 'Y', '←', '→', '↑', '↓']
 
 const pointerControls: Control[] = [
   { keys: ['Ctrl', 'Left-drag'], action: 'Move the selected wall along the floor' },
@@ -20,6 +20,8 @@ const touchControls: Control[] = [
 ]
 
 const keyboardControls: Control[] = [
+  { keys: ['Ctrl/⌘', 'Z'], action: 'Undo the last placed-object edit' },
+  { keys: ['Ctrl/⌘', 'Shift', 'Z'], action: 'Redo an edit (also Ctrl/⌘ + Y)' },
   { keys: ['←'], action: 'Move wall left' },
   { keys: ['→'], action: 'Move wall right' },
   { keys: ['↑'], action: 'Move wall back' },

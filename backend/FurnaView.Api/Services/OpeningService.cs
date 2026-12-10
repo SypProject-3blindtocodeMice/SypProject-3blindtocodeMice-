@@ -45,6 +45,9 @@ internal sealed class OpeningService
 
     public void Restore(OpeningSnapshot opening, WallResponse wall)
     {
+        if (opening.Id == Guid.Empty || _openings.ContainsKey(opening.Id))
+            throw new WallValidationException("An opening ID must be nonempty and unique.");
+        ValidateDimensions(opening.Offset, opening.SillHeight, opening.Width, opening.Height);
         Validate(opening, wall);
         _openings.Add(opening.Id, opening);
     }
@@ -64,9 +67,7 @@ internal sealed class OpeningService
     {
         if (edit.Kind is not ("door" or "window"))
             throw new WallValidationException("Opening type must be 'door' or 'window'.");
-        if (!Nonnegative(edit.Offset) || !Nonnegative(edit.SillHeight) ||
-            !Nonnegative(edit.Width) || !Nonnegative(edit.Height) || edit.Width == 0 || edit.Height == 0)
-            throw new WallValidationException("Width and height must be positive, and offset and sill height must be nonnegative.");
+        ValidateDimensions(edit.Offset, edit.SillHeight, edit.Width, edit.Height);
         return new OpeningSnapshot
         {
             Id = id, HostWallId = edit.HostWallId, Kind = edit.Kind, Offset = edit.Offset!.Value,
@@ -74,7 +75,6 @@ internal sealed class OpeningService
         };
     }
 
-    // Restore has already checked finite dimensions and IDs via the snapshot validator.
     private void Validate(OpeningSnapshot opening, WallResponse? wall)
     {
         if (wall is null || wall.TiltDegrees != 0)
@@ -90,6 +90,13 @@ internal sealed class OpeningService
             throw new WallValidationException("Openings on the same wall cannot overlap.");
         if (others.Count() >= MaxPerWall)
             throw new WallValidationException($"A wall can have at most {MaxPerWall} openings.");
+    }
+
+    private static void ValidateDimensions(double? offset, double? sill, double? width, double? height)
+    {
+        if (!Nonnegative(offset) || !Nonnegative(sill) ||
+            !Nonnegative(width) || !Nonnegative(height) || width == 0 || height == 0)
+            throw new WallValidationException("Width and height must be positive, and offset and sill height must be nonnegative.");
     }
 
     private static bool Nonnegative(double? value) => value is double number && double.IsFinite(number) && number >= 0;

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { connectedEndpoints, moveWall, nearestEndpoint, previewWallEdit, snapCandidates, turnWall, tipWall, wallAtEndpoint } from '../src/model/wall.ts'
 import { emptyDraft, placePoint } from '../src/model/wall-draft.ts'
-import { clearWalls, createWall, createWallDraft, getWalls, updateWall, connectWalls, deleteWall } from '../src/api/walls.ts'
+import { clearWalls, createWall, createWallDraft, getWalls, updateWall, updateWallAndGetWorkspaceWalls, connectWalls, deleteWall } from '../src/api/walls.ts'
 
 const fixture = { id: 'a', name: 'A', start: { x: 0, z: 0 }, end: { x: 4, z: 0 }, length: 4, height: 2.5, thickness: 0.15, tiltDegrees: 0, startAnchorId: 's', endAnchorId: 'e' }
 
@@ -91,4 +91,12 @@ test('API errors reject instead of treating invalid results as success', async (
     await assert.rejects(clearWalls('tab'), /Invalid wall/)
   }
   finally { globalThis.fetch = original }
+})
+
+test('wall edits can return all affected workspace walls without another request', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json([fixture]))
+  assert.deepEqual(await updateWallAndGetWorkspaceWalls('tab', 'a', fixture), [fixture])
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.equal(fetch.mock.calls[0].arguments[0], '/api/workspaces/tab/walls/a?includeWorkspaceWalls=true')
+  assert.equal(fetch.mock.calls[0].arguments[1].method, 'PUT')
 })

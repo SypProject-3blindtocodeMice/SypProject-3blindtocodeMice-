@@ -8,6 +8,8 @@ export const getWalls = (workspaceId: string) => request<Wall[]>(wallsPath(works
 export const createWall = (workspaceId: string, body: CreateWallRequest) => request<Wall>(wallsPath(workspaceId), { method: 'POST', body: JSON.stringify(body) })
 export const createWallDraft = (workspaceId: string, body: CreateWallRequest[]) => request<Wall[]>(`${wallsPath(workspaceId)}/draft`, { method: 'POST', body: JSON.stringify(body) })
 export const updateWall = (workspaceId: string, id: string, body: UpdateWallRequest) => request<Wall>(wallPath(workspaceId, id), { method: 'PUT', body: JSON.stringify(body) })
+export const updateWallAndGetWorkspaceWalls = (workspaceId: string, id: string, body: UpdateWallRequest) =>
+  request<Wall[]>(`${wallPath(workspaceId, id)}?includeWorkspaceWalls=true`, { method: 'PUT', body: JSON.stringify(body) })
 export async function deleteWall(workspaceId: string, id: string): Promise<void> {
   await fetchApiResponse(wallPath(workspaceId, id), { method: 'DELETE' })
 }

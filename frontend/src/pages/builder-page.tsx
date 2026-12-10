@@ -1,13 +1,16 @@
 ﻿import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { ApiError, createWorkspace, getProjects, openProject, saveNewProject, saveProject, type ProjectSummary } from '../api/projects'
-import { clearWalls, connectWalls, createWall, createWallDraft, deleteWall, getWalls, updateWall } from '../api/walls'
+import { clearWalls, connectWalls, createWall, createWallDraft, deleteWall, updateWallAndGetWorkspaceWalls } from '../api/walls'
 import { createPolygonWall, deletePolygonWall, updatePolygonWall } from '../api/polygon-walls'
 import { createOpening, deleteOpening, updateOpening } from '../api/openings'
+import { restoreGeometry } from '../api/workspace-geometry'
+import { emptyHistory, record, redo, undo, type History } from '../model/history'
 import { openingDefaults, openingLabels, openingProblem, type Opening, type OpeningEdit, type OpeningKind } from '../model/opening'
 import { connectedEndpoints, defaultWallDimensions, moveWall, parseWallDimension, parseWallDimensions, previewWallEdit, snapCandidates, tipWall, turnWall, wallEndpoints, type Point2, type Wall } from '../model/wall'
 import { movePolygonCorner, polygonCornerLimit, translatePolygonOutline, type PolygonWall } from '../model/polygon-wall'
 import { dimensionArrows, emptyDraft, placePoint, stepDraftDimension, type DimensionArrow, type WallDraft } from '../model/wall-draft'
+import { emptyGeometry, sameGeometry, type WorkspaceGeometry } from '../model/workspace-geometry'
 import { Scene } from '../viewer3d/Scene'
 import type { WallDragChange } from '../viewer3d/PlacedWalls'
 import { camera, type ViewMode } from '../viewer3d/sceneConfig'
@@ -42,14 +45,17 @@ export default function BuilderPage() {
   const [walls, setWalls] = useState<Wall[]>([])
   const [polygons, setPolygons] = useState<PolygonWall[]>([])
   const [openings, setOpenings] = useState<Opening[]>([])
+  const acceptedGeometry = useRef(emptyGeometry())
+  const savedGeometry = useRef(acceptedGeometry.current)
+  const [history, setHistory] = useState(emptyHistory<WorkspaceGeometry>)
+  const historyRef = useRef(history)
+  const historyGroup = useRef(0)
   const [selectedOpeningId, setSelectedOpeningId] = useState<string | null>(null)
   const [openingDraft, setOpeningDraft] = useState<OpeningFields | null>(null)
   const [openingTool, setOpeningTool] = useState<{ kind: OpeningKind; moveId?: string } | null>(null)
   const [placementFields, setPlacementFields] = useState(() => fieldsForOpening(openingDefaults.door))
   const [view, setView] = useState<ViewMode>('2D')
-  const wallsRef = useRef(walls)
-  wallsRef.current = walls
-  const pendingRef = useRef<{ wall: Wall; previous: Wall[] } | null>(null)
+  const pendingRef = useRef<Wall | null>(null)
   const [keyboardEdit, setKeyboardEdit] = useState(false)
   const [selectedWallId, setSelectedWallId] = useState<string | null>(null)
   const [error, setError] = useState('')
@@ -113,6 +119,9 @@ export default function BuilderPage() {
   const polygonEdit = committedPolygonFields && { ...committedPolygonFields, ...draftFields }
   const pendingWallForm = Boolean(draftFields && (Object.keys(draftFields) as (keyof WallFields)[])
     .some((key) => draftFields[key] !== committedFields[key]))
+  const historyBlocked = editorBlocked || projectBlocked || toolActive || pendingWallForm || openingDraft !== null || showAdd
+  const undoLabel = history.past.at(-1)?.label
+  const redoLabel = history.future.at(-1)?.label
 
   const reportError = useCallback((label: string, cause: unknown) => {
     if (cause instanceof ApiError && cause.code === 'workspace_unavailable') setWorkspaceId(null)
@@ -146,21 +155,38 @@ export default function BuilderPage() {
     finally { wallBusyRef.current = false; setWallBusy(false) }
   }, [reportError, workspaceId])
 
-  const commit = useCallback((id: string, next: Wall, previous?: Wall[], onAccepted?: () => void) => runWallEdit('Could not update wall', async (workspace) => {
-    let accepted = false
+  const applyGeometry = useCallback((next: WorkspaceGeometry) => {
+    acceptedGeometry.current = next
+    setWalls(next.walls)
+    setPolygons(next.polygonWalls)
+    setOpenings(next.openings)
+    setDirty(!sameGeometry(savedGeometry.current, next))
+  }, [])
+
+  const applyHistory = useCallback((next: History<WorkspaceGeometry>) => {
+    historyRef.current = next
+    setHistory(next)
+  }, [])
+
+  const recordEdit = useCallback((label: string, changes: Partial<WorkspaceGeometry>, group?: string) => {
+    const before = acceptedGeometry.current
+    const after = { ...before, ...changes }
+    applyGeometry(after)
+    applyHistory(record(historyRef.current, {
+      label, before, after, time: performance.now(), group: group && `${historyGroup.current}:${group}`,
+    }, { isSame: sameGeometry }))
+  }, [applyGeometry, applyHistory])
+
+  const commit = useCallback((id: string, next: Wall, label: string, onAccepted?: () => void, group?: string) => runWallEdit('Could not update wall', async (workspace) => {
     try {
-      const updated = await updateWall(workspace, id, next)
-      accepted = true
-      setDirty(true)
-      setWalls((current) => current.map((wall) => wall.id === id ? updated : wall))
+      const updated = await updateWallAndGetWorkspaceWalls(workspace, id, next)
+      recordEdit(label, { walls: updated }, group)
       onAccepted?.()
-      setWalls(await getWalls(workspace))
     } catch (e) {
-      if (!accepted && previous) setWalls(previous)
-      try { setWalls(await getWalls(workspace)) } catch { /* Keep the original update error visible. */ }
+      setWalls(acceptedGeometry.current.walls)
       throw e
     }
-  }), [runWallEdit])
+  }), [recordEdit, runWallEdit])
 
   useEffect(() => {
     if (!selectedWallId || editorBlocked || toolActive) return
@@ -168,7 +194,7 @@ export default function BuilderPage() {
     function handleKeyDown(event: KeyboardEvent) {
       if (projectBusyRef.current || wallBusyRef.current || wallDraggingRef.current || event.altKey || event.ctrlKey || event.metaKey) return
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement)) return
-      const current = pendingRef.current?.wall ?? wallsRef.current.find((wall) => wall.id === activeWallId)
+      const current = pendingRef.current ?? acceptedGeometry.current.walls.find((wall) => wall.id === activeWallId)
       if (!current || !event.key.startsWith('Arrow')) return
       event.preventDefault()
       let next: Wall
@@ -178,7 +204,7 @@ export default function BuilderPage() {
         next = moveWall(current, event.key === 'ArrowLeft' ? -moveStep : event.key === 'ArrowRight' ? moveStep : 0, event.key === 'ArrowUp' ? -moveStep : event.key === 'ArrowDown' ? moveStep : 0)
       }
       if (!pendingRef.current) setKeyboardEdit(true)
-      pendingRef.current = { wall: next, previous: pendingRef.current?.previous ?? wallsRef.current }
+      pendingRef.current = next
       setWalls((items) => previewWallEdit(items, next))
     }
     function finishKeyboardEdit() {
@@ -186,7 +212,7 @@ export default function BuilderPage() {
       if (!final) return
       pendingRef.current = null
       setKeyboardEdit(false)
-      void commit(activeWallId, final.wall, final.previous)
+      void commit(activeWallId, final, 'Adjust wall', undefined, `keyboard:${activeWallId}`)
     }
     function handleKeyUp(event: KeyboardEvent) {
       if (event.key.startsWith('Arrow')) finishKeyboardEdit()
@@ -235,9 +261,8 @@ export default function BuilderPage() {
     if (height === null) { setError('Polygon wall height must be greater than zero.'); return }
     return runWallEdit('Could not create polygon wall', async (workspace) => {
       const polygon = await createPolygonWall(workspace, { name: `Polygon wall ${polygons.length + 1}`, height, outline: polygonDraft })
-      setPolygons((current) => [...current, polygon])
+      recordEdit('Draw polygon wall', { polygonWalls: [...acceptedGeometry.current.polygonWalls, polygon] })
       changeSelection(polygon.id)
-      setDirty(true)
       resetDrawing()
     })
   }
@@ -252,18 +277,19 @@ export default function BuilderPage() {
     return true
   }
 
-  function commitPolygon(next: PolygonWall, label: string, onAccepted?: () => void, previous?: PolygonWall) {
+  function commitPolygon(next: PolygonWall, label: string, onAccepted?: () => void, preview = false) {
     const { id, name, height, outline } = next
-    return runWallEdit(label, async (workspace) => {
-      const replacePolygon = (polygon: PolygonWall) => setPolygons((current) => current.map((wall) => wall.id === id ? polygon : wall))
-      if (previous) replacePolygon(next)
+    return runWallEdit(`Could not ${label.toLowerCase()}`, async (workspace) => {
+      const previous = acceptedGeometry.current.polygonWalls
+      const replacePolygon = (polygon: PolygonWall) => previous.map((wall) => wall.id === id ? polygon : wall)
+      if (preview) setPolygons(replacePolygon(next))
       try {
-        replacePolygon(await updatePolygonWall(workspace, id, { name, height, outline }))
+        const updated = await updatePolygonWall(workspace, id, { name, height, outline })
+        recordEdit(label, { polygonWalls: replacePolygon(updated) })
       } catch (e) {
-        if (previous) replacePolygon(previous)
+        if (preview) setPolygons(previous)
         throw e
       }
-      setDirty(true)
       onAccepted?.()
     })
   }
@@ -277,7 +303,7 @@ export default function BuilderPage() {
       if (wall) {
         const next = moveWall(wall, change.dx, change.dz)
         setWalls(previewWallEdit(walls, next))
-        void commit(wall.id, next, walls)
+        void commit(wall.id, next, 'Move wall')
       }
       return
     }
@@ -285,8 +311,8 @@ export default function BuilderPage() {
     if (!polygon) return
     const outline = change.kind === 'corner' ? movePolygonCorner(polygon.outline, change.index, change.point)
       : translatePolygonOutline(polygon.outline, change.dx, change.dz)
-    if (change.kind === 'corner') void commitPolygon({ ...polygon, outline }, 'Could not move polygon corner')
-    else void commitPolygon({ ...polygon, outline }, 'Could not move polygon wall', undefined, polygon)
+    if (change.kind === 'corner') void commitPolygon({ ...polygon, outline }, 'Move polygon corner')
+    else void commitPolygon({ ...polygon, outline }, 'Move polygon wall', undefined, true)
   }
 
   function cancelDrawing() {
@@ -323,8 +349,7 @@ export default function BuilderPage() {
         const placed = await createWallDraft(workspace, draft.segments.map((segment, index) => ({
           ...segment, name: `Wall ${walls.length + index + 1}`,
         })))
-        setWalls((current) => [...current, ...placed])
-        setDirty(true)
+        recordEdit('Draw walls', { walls: [...acceptedGeometry.current.walls, ...placed] })
         resetDrawing()
       } finally {
         setSavingDraft(false)
@@ -412,8 +437,7 @@ export default function BuilderPage() {
     if (!dimensions) { setError(dimensionError); return }
     await runWallEdit('Could not add wall', async (workspace) => {
       const wall = await createWall(workspace, { name: form.name, start: { x: Number(form.startX), z: Number(form.startZ) }, end: { x: Number(form.endX), z: Number(form.endZ) }, ...dimensions })
-      setWalls((current) => [...current, wall])
-      setDirty(true)
+      recordEdit('Add wall', { walls: [...acceptedGeometry.current.walls, wall] })
       changeSelection(wall.id)
       setForm(emptyForm)
       setShowAdd(false)
@@ -424,8 +448,7 @@ export default function BuilderPage() {
     event.preventDefault()
     if (!selectedWallId || !connection.targetWallId) return
     await runWallEdit('Could not connect walls', async (workspace) => {
-      setWalls(await connectWalls(workspace, selectedWallId, connection))
-      setDirty(true)
+      recordEdit('Connect walls', { walls: await connectWalls(workspace, selectedWallId, connection) })
     })
   }
 
@@ -444,7 +467,7 @@ export default function BuilderPage() {
       setError('Tilt must be between −90° and 90°.'); return
     }
     const next = { ...selectedWall, name, start: { x: startX, z: startZ }, end: { x: endX, z: endZ }, tiltDegrees, ...dimensions }
-    await commit(selectedWall.id, next, undefined, () => setPropertyDraft(null))
+    await commit(selectedWall.id, next, 'Edit wall properties', () => setPropertyDraft(null))
   }
 
   async function savePolygon(event: React.FormEvent) {
@@ -454,7 +477,7 @@ export default function BuilderPage() {
     const height = parseWallDimension(polygonEdit.height)
     if (!name) { setError('Enter a wall name.'); return }
     if (height === null) { setError('Polygon wall height must be greater than zero.'); return }
-    await commitPolygon({ ...selectedPolygon, name, height }, 'Could not update polygon wall', () => setPropertyDraft(null))
+    await commitPolygon({ ...selectedPolygon, name, height }, 'Edit polygon properties', () => setPropertyDraft(null))
   }
 
   function changeProperty(key: keyof WallFields, value: string) {
@@ -495,12 +518,14 @@ export default function BuilderPage() {
     if (issue) { setError(issue); return }
     return runWallEdit(id ? 'Could not update opening' : 'Could not add opening', async (workspace) => {
       const saved = id ? await updateOpening(workspace, id, edit) : await createOpening(workspace, edit)
-      setOpenings((current) => [...current.filter((item) => item.id !== saved.id), saved])
+      const previous = acceptedGeometry.current.openings
+      recordEdit(`${id ? openingTool?.moveId ? 'Move' : 'Edit' : 'Add'} ${saved.kind}`, {
+        openings: id ? previous.map((item) => item.id === saved.id ? saved : item) : [...previous, saved],
+      })
       setSelectedOpeningId(saved.id)
       setOpeningDraft(null)
       setOpeningTool(null)
       stopDimensionAdjustment()
-      setDirty(true)
     })
   }
 
@@ -516,9 +541,10 @@ export default function BuilderPage() {
     if (!selectedOpening || !window.confirm(`Delete this ${selectedOpening.kind}?`)) return
     return runWallEdit('Could not delete opening', async (workspace) => {
       await deleteOpening(workspace, selectedOpening.id)
-      setOpenings((current) => current.filter((item) => item.id !== selectedOpening.id))
+      recordEdit(`Delete ${selectedOpening.kind}`, {
+        openings: acceptedGeometry.current.openings.filter((item) => item.id !== selectedOpening.id),
+      })
       changeSelection(null)
-      setDirty(true)
     })
   }
 
@@ -527,36 +553,37 @@ export default function BuilderPage() {
     if (!selected || editorBlocked || wallBusyRef.current || pendingRef.current || wallDraggingRef.current) return
     const { id, name } = selected
     const hasOpenings = openings.some((item) => item.hostWallId === id)
-    if (!window.confirm(`Delete "${name}"${hasOpenings ? ' and its openings' : ''}? This cannot be undone.`)) return
+    if (!window.confirm(`Delete "${name}"${hasOpenings ? ' and its openings' : ''}?`)) return
     await runWallEdit('Could not delete wall', async (workspace) => {
       setDeleting(true)
       try {
         if (selectedPolygon) {
           await deletePolygonWall(workspace, id)
-          setPolygons((current) => current.filter((wall) => wall.id !== id))
+          recordEdit('Delete polygon wall', { polygonWalls: acceptedGeometry.current.polygonWalls.filter((wall) => wall.id !== id) })
         } else {
           await deleteWall(workspace, id)
-          setWalls((current) => current.filter((wall) => wall.id !== id))
-          setOpenings((current) => current.filter((item) => item.hostWallId !== id))
+          const current = acceptedGeometry.current
+          recordEdit('Delete wall', {
+            walls: current.walls.filter((wall) => wall.id !== id),
+            openings: current.openings.filter((item) => item.hostWallId !== id),
+          })
           setConnection((current) => current.targetWallId === id ? { ...current, targetWallId: '' } : current)
         }
         changeSelection(null)
-        setDirty(true)
       } finally { setDeleting(false) }
     })
   }
 
   async function clearAll() {
     if (!canClear || wallBusyRef.current || projectBusyRef.current || pendingRef.current) return
-    if (!window.confirm('Clear all placed objects and discard any unfinished drawing? This cannot be undone.')) return
+    if (!window.confirm(toolActive
+      ? 'Clear all placed objects and discard the active tool? Undo will only restore placed objects.'
+      : 'Clear all placed objects?')) return
     await runWallEdit('Could not clear all objects', async (workspace) => {
       setClearing(true)
       try {
         await clearWalls(workspace)
-        if (wallCount > 0) setDirty(true)
-        setWalls([])
-        setPolygons([])
-        setOpenings([])
+        recordEdit('Clear all objects', emptyGeometry())
         changeSelection(null)
         setConnection(emptyConnection)
         resetDrawing()
@@ -576,6 +603,42 @@ export default function BuilderPage() {
     changeSelection(id)
   }
 
+  function navigateHistory(direction: 'undo' | 'redo') {
+    if (historyBlocked) return
+    void runWallEdit(direction === 'undo' ? 'Could not undo' : 'Could not redo', async (workspace) => {
+      const step = (direction === 'undo' ? undo : redo)(historyRef.current)
+      if (!step) return
+      const restored = await restoreGeometry(workspace, direction === 'undo' ? step.entry.before : step.entry.after)
+      applyGeometry(restored)
+      applyHistory(step.history)
+      historyGroup.current++
+      if ((selectedWallId && !restored.walls.some((wall) => wall.id === selectedWallId)
+          && !restored.polygonWalls.some((wall) => wall.id === selectedWallId))
+          || (selectedOpeningId && !restored.openings.some((item) => item.id === selectedOpeningId))) {
+        changeSelection(null)
+        setConnection(emptyConnection)
+      } else {
+        setConnection((current) => restored.walls.some((wall) => wall.id === current.targetWallId) ? current : emptyConnection)
+      }
+    })
+  }
+
+  const historyShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return
+    if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select'))) return
+    const key = event.key.toLowerCase()
+    const direction = key === 'z' ? (event.shiftKey ? 'redo' : 'undo') : key === 'y' && !event.shiftKey ? 'redo' : null
+    if (!direction || historyBlocked || !(direction === 'undo' ? undoLabel : redoLabel)) return
+    event.preventDefault()
+    navigateHistory(direction)
+  })
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => historyShortcut(event)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [])
+
   async function runProjectAction(progress: string, label: string, action: () => Promise<void>) {
     if (projectBusyRef.current || wallBusyRef.current || pendingRef.current || wallDraggingRef.current) return
     projectBusyRef.current = true
@@ -586,14 +649,15 @@ export default function BuilderPage() {
     finally { projectBusyRef.current = false; setProjectBusy('') }
   }
 
-  function applyProject(id: string, nextProject: ProjectSummary | null, nextWalls: Wall[], nextPolygons: PolygonWall[] = [], nextOpenings: Opening[] = []) {
+  function applyProject(id: string, nextProject: ProjectSummary | null, { walls, polygonWalls, openings }: WorkspaceGeometry) {
     setWorkspaceId(id)
     setProject(nextProject)
     setProjectName(nextProject?.name ?? '')
-    setWalls(nextWalls)
-    setPolygons(nextPolygons)
-    setOpenings(nextOpenings)
-    setDirty(false)
+    const next = { walls, polygonWalls, openings }
+    savedGeometry.current = next
+    applyGeometry(next)
+    applyHistory(emptyHistory())
+    historyGroup.current++
     changeSelection(null)
     setConnection(emptyConnection)
     setShowAdd(false)
@@ -610,6 +674,8 @@ export default function BuilderPage() {
         : await saveProject(workspaceId, project.id, name, project.revision)
       setProject(saved)
       setProjectName(saved.name)
+      savedGeometry.current = acceptedGeometry.current
+      historyGroup.current++
       setDirty(false)
       setProjects((current) => current && [...current.filter((item) => item.id !== saved.id), saved]
         .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)))
@@ -635,7 +701,7 @@ export default function BuilderPage() {
       if (workspaceId) {
         try {
           const opened = await openProject(workspaceId, openId)
-          applyProject(workspaceId, opened.project, opened.walls, opened.polygonWalls, opened.openings)
+          applyProject(workspaceId, opened.project, opened)
           return
         } catch (cause) {
           if (!(cause instanceof ApiError && cause.code === 'workspace_unavailable')) throw cause
@@ -644,7 +710,7 @@ export default function BuilderPage() {
       }
       const { workspaceId: id } = await createWorkspace()
       const opened = await openProject(id, openId)
-      applyProject(id, opened.project, opened.walls, opened.polygonWalls, opened.openings)
+      applyProject(id, opened.project, opened)
     })
   }
 
@@ -652,7 +718,7 @@ export default function BuilderPage() {
     void runProjectAction('Starting workspace…', 'Could not start workspace', async () => {
       if (unsaved && !window.confirm('Discard the unsaved changes shown here and start empty?')) return
       const { workspaceId: id } = await createWorkspace()
-      applyProject(id, null, [])
+      applyProject(id, null, emptyGeometry())
     })
   }
 
@@ -702,6 +768,12 @@ export default function BuilderPage() {
           <p>{wallCount === 0 ? 'Start by adding a wall' : `${wallCount} wall${wallCount === 1 ? '' : 's'} in this workspace`}</p>
         </div>
         <div className="sidebar-head-actions">
+          <button type="button" className="icon-btn" disabled={historyBlocked || !undoLabel} onClick={() => navigateHistory('undo')}
+            aria-label="Undo" title={undoLabel ? `Undo: ${undoLabel} (Ctrl/Cmd+Z)` : 'Undo (Ctrl/Cmd+Z)'}
+            aria-keyshortcuts="Control+Z Meta+Z">↶</button>
+          <button type="button" className="icon-btn" disabled={historyBlocked || !redoLabel} onClick={() => navigateHistory('redo')}
+            aria-label="Redo" title={redoLabel ? `Redo: ${redoLabel} (Ctrl/Cmd+Shift+Z)` : 'Redo (Ctrl/Cmd+Shift+Z)'}
+            aria-keyshortcuts="Control+Y Meta+Y Control+Shift+Z Meta+Shift+Z">↷</button>
           <ControlsHelp view={view} />
           <button type="button" className="icon-btn panel-toggle" aria-expanded={panelOpen} aria-label={panelOpen ? 'Collapse panel' : 'Expand panel'} onClick={() => setPanelOpen((value) => !value)}>{panelOpen ? '▾' : '▴'}</button>
         </div>

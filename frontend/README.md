@@ -45,7 +45,9 @@ Click or tap a wall to open **Wall properties**, or select it from the wall list
 
 The keyboard shortcuts below apply only when a straight wall is selected and focus isn't in a form field.
 
-Use **Clear all** below the wall list to start over. Confirming removes all placed walls and their openings and discards any unfinished drawing without changing the grid or camera. This cannot be undone.
+Use **Undo** and **Redo** in the sidebar for the last 100 placed-object edits, including walls, doors, windows, and wall connections. Outside text fields, use **Ctrl/Cmd+Z** to undo and **Ctrl/Cmd+Shift+Z** or **Ctrl/Cmd+Y** to redo. Finish or cancel active tools and apply or discard property drafts before undoing. History stays in the current tab and resets when you open a project or start a new workspace. Saving doesn't clear history or save it to the project.
+
+Use **Clear all** below the wall list to remove placed objects without changing the grid or camera. Undo restores those objects, but not any unfinished drawing discarded by Clear all.
 
 | Shortcut | Effect on the selected wall |
 | --- | --- |

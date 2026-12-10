@@ -13,6 +13,9 @@ public static class WallEndpoints
             MapWallRoutes(app.MapGroup("/api/workspaces/{workspaceId:guid}/walls"));
             MapPolygonRoutes(app.MapGroup("/api/workspaces/{workspaceId:guid}/polygon-walls"));
             MapOpeningRoutes(app.MapGroup("/api/workspaces/{workspaceId:guid}/openings"));
+            app.MapPut("/api/workspaces/{workspaceId:guid}/geometry",
+                (Guid workspaceId, WorkspaceGeometryEdit edit, WallWorkspaceStore store, CancellationToken ct) =>
+                    store.UseAsync(workspaceId, ws => Task.FromResult(Results.Ok(WorkspaceGeometryRestore.Apply(ws, edit))), ct));
             return app;
         }
     }
@@ -29,8 +32,13 @@ public static class WallEndpoints
         }));
         group.MapPost("/draft", (CreateWallRequest?[] requests, HttpContext http) =>
             UseWalls(http, service => Results.Ok(service.CreateDraft(requests))));
-        group.MapPut("/{id:guid}", (Guid id, UpdateWallRequest request, HttpContext http) => UseWalls(http, service =>
-            service.Update(id, request) is { } wall ? Results.Ok(wall) : Results.NotFound()));
+        group.MapPut("/{id:guid}", (Guid id, UpdateWallRequest request, bool? includeWorkspaceWalls, HttpContext http) => UseWalls(http, service =>
+        {
+            if (service.Update(id, request) is not { } wall) return Results.NotFound();
+            // Return snapped and connected changes from the same workspace operation when requested by the builder.
+            return includeWorkspaceWalls == true && http.Request.RouteValues.ContainsKey("workspaceId")
+                ? Results.Ok(service.GetAll()) : Results.Ok(wall);
+        }));
         group.MapDelete("/{id:guid}", (Guid id, HttpContext http) => DeleteWall(id, http));
         group.MapDelete("/", (Delegate)ClearWalls);
         group.MapPost("/{id:guid}/connections", (Guid id, ConnectWallRequest request, HttpContext http) => UseWalls(http, service =>

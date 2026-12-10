@@ -153,7 +153,7 @@ public sealed class WallService(IWallRepository repository) : IWallService
         }
     }
 
-    private static void Validate(string? name, FloorPoint? start, FloorPoint? end, double height, double thickness, double tilt)
+    internal static void Validate(string? name, FloorPoint? start, FloorPoint? end, double height, double thickness, double tilt)
     {
         if (string.IsNullOrWhiteSpace(name)) throw new WallValidationException("Name is required.");
         if (start is null || end is null || !Finite(start.X, start.Z, end.X, end.Z))

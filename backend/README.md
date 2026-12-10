@@ -136,6 +136,19 @@ connections that collapse any wall; it does not solve room closure, wall
 intersection, perpendicularity or other CAD constraints. A lock per wall model
 protects validation and updates across connected walls.
 
+For workspace wall updates, add `?includeWorkspaceWalls=true` to the wall `PUT`
+to return all straight walls, including snapped and connected changes, from that
+same request. Without the option, the response is the updated wall only.
+
+### Undo and redo
+
+`PUT /api/workspaces/{workspaceId}/geometry` accepts `walls`, `polygonWalls`,
+and `openings` arrays in the same shapes returned by Project Open. Send all
+three arrays even if empty. It validates and replaces workspace geometry in
+one operation, preserving object IDs and shared anchors without re-snapping.
+The response contains the restored arrays. It does not change the open
+project's name, saved revision, or stored data.
+
 ### Polygon walls
 
 The separate **Polygon wall** tool draws on the 2D plan. Place at least three
