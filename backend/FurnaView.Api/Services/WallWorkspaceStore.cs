@@ -5,9 +5,12 @@ namespace FurnaView.Api.Services;
 
 internal sealed class WallWorkspace
 {
-    public WallService Walls { get; } = new(new InMemoryWallRepository());
+    public WallService Walls { get; }
     public PolygonWallService PolygonWalls { get; } = new();
+    public OpeningService Openings { get; } = new();
     public ProjectSummary? Project { get; set; }
+
+    public WallWorkspace() => Walls = new WallService(new InMemoryWallRepository(), Openings.CheckHostEdit);
 }
 
 internal sealed class WallWorkspaceStore(TimeProvider time)

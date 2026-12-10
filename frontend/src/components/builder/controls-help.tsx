@@ -4,9 +4,10 @@ import './controls-help-style.css'
 
 type Control = { keys: string[]; action: string }
 
-const keyboardKeys = ['Shift', '←', '→', '↑', '↓']
+const keyboardKeys = ['Ctrl', 'Shift', '←', '→', '↑', '↓']
 
 const pointerControls: Control[] = [
+  { keys: ['Ctrl', 'Left-drag'], action: 'Move the selected wall along the floor' },
   { keys: ['Left-drag'], action: 'Orbit the camera' },
   { keys: ['Right-drag'], action: 'Pan the camera' },
   { keys: ['Scroll'], action: 'Zoom in and out' },
@@ -52,7 +53,9 @@ export default function ControlsHelp({ view }: { view: ViewMode }) {
   // Camera gestures vary by mode; wall keyboard shortcuts are shared.
   const activePointerControls = view === '2D'
     ? [
-        { keys: ['Left-drag'], action: 'Pan the floor plan' },
+        { keys: ['Left-drag on a wall'], action: 'Move the wall' },
+        { keys: ['Drag a blue corner'], action: 'Reshape the selected polygon wall' },
+        { keys: ['Left-drag empty space', 'Right-drag'], action: 'Pan the floor plan' },
         { keys: ['Scroll'], action: 'Zoom in and out' },
       ]
     : pointerControls
@@ -99,7 +102,8 @@ export default function ControlsHelp({ view }: { view: ViewMode }) {
           {activeTouchControls.map((control) => <ControlRow key={`touch-${control.action}`} control={control} className="only-touch" />)}
           {keyboardControls.map((control) => <ControlRow key={control.action} control={control} className="only-keyboard" />)}
         </ul>
-        <p>Select a wall first to move, turn or tilt it. On touch screens, use the Edit geometry form.</p>
+        <p>Wall properties are available for both wall types. Keyboard shortcuts apply to the selected straight wall.</p>
+        <p>Use Add Door or Add Window, then click or tap an upright straight wall. Hold <kbd>D</kbd> and use <kbd>↑</kbd>/<kbd>↓</kbd> for height and <kbd>←</kbd>/<kbd>→</kbd> for width before placing.</p>
       </div>
     </div>
   )

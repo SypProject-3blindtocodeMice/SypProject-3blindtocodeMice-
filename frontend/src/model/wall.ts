@@ -72,6 +72,18 @@ export function moveWall(wall: Wall, dx: number, dz: number): Wall {
   return wallFromEndpoints(wall, { x: wall.start.x + dx, z: wall.start.z + dz }, { x: wall.end.x + dx, z: wall.end.z + dz })
 }
 
+// Show the shared anchors moving together before the API applies validation and snapping.
+export function previewWallEdit(walls: readonly Wall[], next: Wall): Wall[] {
+  const project = (point: Point2, anchorId: string) => anchorId === next.startAnchorId ? next.start
+    : anchorId === next.endAnchorId ? next.end : point
+  return walls.map((wall) => {
+    if (wall.id === next.id) return next
+    const start = project(wall.start, wall.startAnchorId)
+    const end = project(wall.end, wall.endAnchorId)
+    return start === wall.start && end === wall.end ? wall : wallFromEndpoints(wall, start, end)
+  })
+}
+
 export function turnWall(wall: Wall, degrees: number): Wall {
   const angle = degrees * Math.PI / 180
   const dx = wall.end.x - wall.start.x

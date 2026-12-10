@@ -57,6 +57,9 @@ public sealed record RoomBoundaryRefSnapshot
 
 public sealed record OpeningSnapshot
 {
+    // Decimal editor inputs and wall translations can introduce sub-nanometre roundoff.
+    internal const double FitTolerance = 1e-9;
+
     public required Guid Id { get; init; }
     public required Guid HostWallId { get; init; }
     public required string Kind { get; init; }

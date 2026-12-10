@@ -23,7 +23,14 @@ internal sealed class ProjectStorageService(ProjectDbContext db)
 
         var anchors = await db.Anchors.AsNoTracking().Where(row => row.ProjectId == id).ToArrayAsync(ct);
         var walls = await db.Walls.AsNoTracking().Where(row => row.ProjectId == id).ToArrayAsync(ct);
-        var issues = BuildingModelValidator.Validate(Snapshot(id, project.Name, anchors, walls));
+        var openingRows = await db.Openings.AsNoTracking().Where(row => row.ProjectId == id)
+            .OrderBy(row => row.Id).ToArrayAsync(ct);
+        var openings = openingRows.Select(row => new OpeningSnapshot
+        {
+            Id = row.Id, HostWallId = row.HostWallId, Kind = row.Kind, Offset = row.Offset,
+            Width = row.Width, Height = row.Height, SillHeight = row.SillHeight
+        }).ToArray();
+        var issues = BuildingModelValidator.Validate(Snapshot(id, project.Name, anchors, walls, openings));
         if (issues.Count > 0) return InvalidModel(issues);
 
         var byId = anchors.ToDictionary(row => row.Id, row => new Anchor(row.Id, row.X, row.Z));
@@ -53,11 +60,27 @@ internal sealed class ProjectStorageService(ProjectDbContext db)
                 return InvalidModel([new ModelValidationIssue($"polygonWalls[{i}]", invalid.Message)]);
             }
         }
+        // Check the builder's stricter opening rules even if a database was edited outside the API.
+        var restoredWalls = restored.Select(WallService.Map).ToDictionary(wall => wall.Id);
+        var checkedOpenings = new OpeningService();
+        for (var i = 0; i < openings.Length; i++)
+        {
+            var opening = openings[i];
+            try
+            {
+                checkedOpenings.Restore(opening, restoredWalls[opening.HostWallId]);
+            }
+            catch (WallValidationException invalid)
+            {
+                return InvalidModel([new ModelValidationIssue($"openings[{i}]", invalid.Message)]);
+            }
+        }
         await transaction.CommitAsync(ct);
 
         workspace.Project = Summary(project);
         workspace.PolygonWalls.ReplaceAll(polygons);
-        return Results.Ok(new OpenProjectResponse(workspace.Project, workspace.Walls.ReplaceAll(restored), polygons));
+        workspace.Openings.ReplaceAll(openings);
+        return Results.Ok(new OpenProjectResponse(workspace.Project, workspace.Walls.ReplaceAll(restored), polygons, openings));
     }
 
     public async Task<IResult> SaveAsync(WallWorkspace workspace, string? name, Guid? id, long? expectedRevision, CancellationToken ct)
@@ -72,6 +95,7 @@ internal sealed class ProjectStorageService(ProjectDbContext db)
         var projectId = id ?? Guid.NewGuid();
         var wallResponses = workspace.Walls.GetAll();
         var polygons = workspace.PolygonWalls.GetAll(); // Already validated under the same workspace lock.
+        var openings = workspace.Openings.GetAll();
         var anchors = wallResponses.SelectMany(wall => new[]
             {
                 new ProjectAnchorRecord { ProjectId = projectId, Id = wall.StartAnchorId, X = wall.Start.X, Z = wall.Start.Z },
@@ -84,7 +108,7 @@ internal sealed class ProjectStorageService(ProjectDbContext db)
             Height = wall.Height, Thickness = wall.Thickness, TiltDegrees = wall.TiltDegrees
         }).ToArray();
         var projectName = name?.Trim() ?? "";
-        var issues = BuildingModelValidator.Validate(Snapshot(projectId, projectName, anchors, walls));
+        var issues = BuildingModelValidator.Validate(Snapshot(projectId, projectName, anchors, walls, openings));
         if (issues.Count > 0) return InvalidModel(issues);
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -104,13 +128,18 @@ internal sealed class ProjectStorageService(ProjectDbContext db)
             project.Name = projectName;
             project.Revision = checked(project.Revision + 1);
 
-            // Replace the entire snapshot in one transaction. Polygon corners cascade with their owning wall.
+            // Replace the entire snapshot in one transaction. Openings and polygon corners cascade with their walls.
             await db.Walls.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
             await db.Anchors.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
             await db.PolygonWalls.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
         }
         db.Anchors.AddRange(anchors);
         db.Walls.AddRange(walls);
+        db.Openings.AddRange(openings.Select(opening => new ProjectOpeningRecord
+        {
+            ProjectId = projectId, Id = opening.Id, HostWallId = opening.HostWallId, Kind = opening.Kind,
+            Offset = opening.Offset, Width = opening.Width, Height = opening.Height, SillHeight = opening.SillHeight
+        }));
         db.PolygonWalls.AddRange(polygons.Select(wall => new ProjectPolygonWallRecord
         {
             ProjectId = projectId, Id = wall.Id, Name = wall.Name, Height = wall.Height
@@ -133,7 +162,8 @@ internal sealed class ProjectStorageService(ProjectDbContext db)
         return id is null ? Results.Json(workspace.Project, statusCode: StatusCodes.Status201Created) : Results.Ok(workspace.Project);
     }
 
-    private static BuildingModelSnapshot Snapshot(Guid id, string name, ProjectAnchorRecord[] anchors, ProjectWallRecord[] walls) =>
+    private static BuildingModelSnapshot Snapshot(Guid id, string name, ProjectAnchorRecord[] anchors,
+        ProjectWallRecord[] walls, OpeningSnapshot[] openings) =>
         new()
         {
             Id = id, Name = name,
@@ -145,7 +175,7 @@ internal sealed class ProjectStorageService(ProjectDbContext db)
                 StartAnchorId = row.StartAnchorId, EndAnchorId = row.EndAnchorId,
                 Height = row.Height, Thickness = row.Thickness, TiltDegrees = row.TiltDegrees
             }).ToArray(),
-            Rooms = [], Openings = []
+            Rooms = [], Openings = openings
         };
 
     private static ProjectSummary Summary(ProjectRecord row) => new(row.Id, row.Name, row.Revision);

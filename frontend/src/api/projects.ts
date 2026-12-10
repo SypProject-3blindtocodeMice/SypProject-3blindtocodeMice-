@@ -1,8 +1,9 @@
 import type { Wall } from '../model/wall'
 import type { PolygonWall } from '../model/polygon-wall'
+import type { Opening } from '../model/opening'
 
 export type ProjectSummary = { id: string; name: string; revision: number }
-type OpenProjectResponse = { project: ProjectSummary; walls: Wall[]; polygonWalls: PolygonWall[] }
+type OpenProjectResponse = { project: ProjectSummary; walls: Wall[]; polygonWalls: PolygonWall[]; openings: Opening[] }
 
 export class ApiError extends Error {
   readonly code?: string

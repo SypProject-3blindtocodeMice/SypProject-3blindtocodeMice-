@@ -18,7 +18,13 @@ SQLite is a local database file, so teammates can apply the same schema changes
 without running a separate database server or sharing credentials. SQLite is public
 domain; EF Core and the `dotnet-ef` tool use the MIT license.
 
-From the repository root, using the .NET 10 SDK or newer:
+The root `npm run dev` command restores the local .NET tool and updates the
+default Development database before starting either server. If the update
+fails, neither server starts. Automatic migration is skipped when the backend
+uses a custom environment, database connection, or content root.
+
+If you start the API directly with `dotnet run`, or use a custom database,
+apply migrations explicitly. From the repository root:
 
 ```sh
 dotnet tool restore
@@ -27,19 +33,21 @@ dotnet ef database update --project backend/FurnaView.Api -- --environment Devel
 
 The command creates `backend/FurnaView.Api/furnaview.dev.db` if missing and
 applies migrations (versioned database schema changes) that have not yet been
-applied. Run it again after pulling new migrations. The initial migration creates
+applied. Run it again after pulling new migrations if you don't use the root
+dev command. The initial migration creates
 `Projects`, `Anchors`, and `Walls`. Projects store a name and a saved revision
 (starting at 1). Each straight wall stores its dimensions, tilt, and ordered
 endpoint IDs. A shared anchor stores its coordinates once per project, and the
 database rejects endpoints that are missing or belong to another project.
 The `AddProjectPolygonWalls` migration adds `PolygonWalls` and `PolygonCorners`
 without changing the original tables. Each corner is stored with its index
-within that wall, so Open can restore the outline in the same order. No storeys,
-rooms, openings, or derived meshes are stored.
+within that wall, so Open can restore the outline in the same order.
+`AddProjectOpenings` adds door and window cutouts linked to straight walls in
+the same project. No storeys, rooms, or derived meshes are stored.
 
-The API does not create or migrate databases at startup. Run the migration
-command above once before using the builder's project Save/Open controls. You
-can still edit in memory before provisioning the database.
+The API itself does not migrate databases at startup, and neither does the
+build command. You can edit in memory before provisioning a database, but
+project Save/Open needs the schema to be current.
 
 The Development default lives in `FurnaView.Api/appsettings.Development.json`.
 Override it with the `ConnectionStrings__ProjectDatabase` environment variable
@@ -67,7 +75,7 @@ deployment.
 ## Workspaces and saved projects
 
 The builder creates a workspace for each tab and uses only that workspace's
-wall routes. Editing, drawing, and Clear All change the workspace, not the
+wall and opening routes. Editing, drawing, and Clear All change the workspace, not the
 saved project. Use **Save New** to name and create a project, **Save** to
 update the current project, and **Browse saved projects → Open** to restore
 a saved project in the tab.
@@ -77,10 +85,10 @@ a saved project in the tab.
 | `POST /api/workspaces` | `201` with `{ "workspaceId": "…" }` for a new empty workspace. |
 | `GET /api/projects` | A list of summaries (`id`, `name`, `revision`), without geometry. |
 | `POST /api/workspaces/{workspaceId}/projects` with `{ "name": "…" }` | `201` with the newly saved summary; that project becomes current in the workspace. |
-| `POST /api/workspaces/{workspaceId}/projects/{projectId}/open` | `{ project, walls, polygonWalls }` from the saved model, restored by ID without snapping. |
+| `POST /api/workspaces/{workspaceId}/projects/{projectId}/open` | `{ project, walls, polygonWalls, openings }` from the saved model, restored by ID without snapping. |
 | `PUT /api/workspaces/{workspaceId}/projects/{projectId}` with `{ "name": "…", "expectedRevision": 1 }` | The updated summary with the next revision, or `409` if the revision is stale. |
 
-Save replaces the full validated snapshot, including both wall types, in one transaction. If a
+Save replaces the full validated snapshot, including both wall types and their cutouts, in one transaction. If a
 save fails, the previous saved model and working edits remain unchanged. After
 a revision conflict, reopen the saved version or use **Save New** to keep your
 current edits as a separate project.
@@ -148,5 +156,22 @@ corner to the first: do not repeat it. The backend accepts one simple outline
 of 3–128 corners and a positive height; it rejects missing values, coincident
 corners, crossing or overlapping edges, and degenerate outlines. Failed edits
 leave the last accepted wall unchanged. `DELETE /api/workspaces/{workspaceId}/walls`
-clears both wall types in that workspace in one operation; the legacy shared
+clears both wall types and their openings in one operation; the legacy shared
 route continues to handle straight walls only.
+
+### Door and window openings
+
+`GET` and `POST` use `/api/workspaces/{workspaceId}/openings`. Add `/{id}` for
+`PUT` or `DELETE`. Create and edit accept, for example:
+
+```json
+{"hostWallId":"<guid>","kind":"window","offset":1.4,"width":1.2,"height":0.9,"sillHeight":0.9}
+```
+
+The response adds a stable `id`. `offset` measures the distance along the
+wall from its start to the opening's near edge. `sillHeight` is the distance
+from the base to the opening's bottom and must be zero for doors. Cutouts
+must fit on upright straight walls without overlapping. An edit cannot change
+the host or kind. Deleting a wall also deletes its openings. Wall edits
+(including changes carried through shared endpoints) fail if they would make
+an existing cutout invalid.
