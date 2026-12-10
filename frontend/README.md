@@ -45,7 +45,7 @@ Click or tap a wall to open **Wall properties**, or select it from the wall list
 
 The keyboard shortcuts below apply only when a straight wall is selected and focus isn't in a form field.
 
-Use **Clear all** below the wall list to start over. Confirming removes all placed walls and discards any unfinished drawing without changing the grid or camera. This cannot be undone.
+Use **Clear all** below the wall list to start over. Confirming removes all placed walls and their openings and discards any unfinished drawing without changing the grid or camera. This cannot be undone.
 
 | Shortcut | Effect on the selected wall |
 | --- | --- |
@@ -53,6 +53,14 @@ Use **Clear all** below the wall list to start over. Confirming removes all plac
 | **↑ / ↓** | Move along the Z axis by 0.25 m per step |
 | **Shift + ← / →** | Turn left or right around the vertical axis by 1° per step |
 | **Shift + ↑ / ↓** | Tilt around the base by 1° per step, up to 90° in either direction |
+
+### Place and edit doors and windows
+
+1. In either view, choose **Add Door** or **Add Window** and point at an upright straight wall. Hold **D** and use **↑/↓** to change height or **←/→** to change width. The preview updates without moving the mouse. Release **D** and click to place, or enter exact dimensions in the sidebar. Doors start at the floor. In **3D**, the pointer sets a window's height; in **2D**, set its sill height (how high the bottom is above the floor) in the sidebar.
+2. Select the opening in the viewport or from the sidebar list. Use **Move in view** to pick another spot on the same wall (the preview resize shortcut still works), or enter exact dimensions and position and choose **Apply opening edit**. Use **Delete opening** to remove it. Press **Esc** to cancel placement or moving.
+3. Use **Save** or **Save New** to keep the openings with your project. Openings move with their wall. They cannot overlap, and wall edits that would leave a cutout out of bounds are rejected.
+
+These are rectangular cutouts through upright straight walls. In 3D, doors show a wood panel and handle, and windows show a frame with translucent glass. These finishes are visual only: polygon and tilted walls, door swings, and simulation behavior are not supported.
 
 Run `npm run typecheck` for a TypeScript check and `npm run build` for a production build.
 
@@ -64,6 +72,7 @@ Run `npm run typecheck` for a TypeScript check and `npm run build` for a product
 - `src/components/builder/controls-help.tsx`: on-screen mouse, touch, and keyboard reference.
 - `src/api/`: backend communication and API request/response types.
 - `src/model/wall.ts`: wall geometry and interaction helpers.
+- `src/model/opening.ts`: door/window placement, validation, and geometry for the solid parts around cutouts.
 - `src/viewer3d/Scene.tsx`: renders the same walls in both modes, switches cameras, and carries the floor-plan center across modes.
 - `src/viewer3d/viewcube.tsx`: camera-following ViewCube, independent rotation and face-click camera snapping.
 - `src/viewer3d/WallMesh.tsx`: derives selectable geometry from each wall; does not own its position.

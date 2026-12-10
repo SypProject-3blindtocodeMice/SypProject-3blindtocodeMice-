@@ -1,12 +1,15 @@
 import { useThree } from '@react-three/fiber'
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { PerspectiveCamera, Vector3, type Group } from 'three'
+import type { Opening } from '../model/opening'
 import { movePolygonCorner, translatePolygonOutline, type PolygonWall } from '../model/polygon-wall'
 import { moveWall, previewWallEdit, type Point2, type Wall } from '../model/wall'
 import { createPerspectiveFloorDrag } from './floor-drag'
 import { usePlanPointer } from './plan-pointer'
 import { PolygonOutline, PolygonWallMesh } from './PolygonWall'
 import { WallMesh } from './WallMesh'
+import { OpeningMarker } from './OpeningMarker'
+import { OpeningPlacement, type OpeningPlacementControls } from './OpeningPlacement'
 
 type DragTarget = { id: string; kind: 'straight' | 'polygon' }
   | { id: string; kind: 'corner'; index: number; point: Point2 }
@@ -25,6 +28,10 @@ type Drag = {
 type PlacedWallsProps = {
   walls: Wall[]
   polygons: PolygonWall[]
+  openings: readonly Opening[]
+  selectedOpeningId: string | null
+  onSelectOpening?: (id: string) => void
+  openingPlacement?: OpeningPlacementControls
   selectedWallId: string | null
   onSelect?: (id: string) => void
   plan: boolean
@@ -37,13 +44,23 @@ type PlacedWallsProps = {
 
 const dragThreshold = 4
 
-export function PlacedWalls({ walls, polygons, selectedWallId, onSelect, plan, editor }: PlacedWallsProps) {
+export function PlacedWalls({ walls, polygons, openings, selectedOpeningId, onSelectOpening, openingPlacement,
+  selectedWallId, onSelect, plan, editor }: PlacedWallsProps) {
   const { canvas, pointAt, rayAt, nearestCorner } = usePlanPointer()
   const get = useThree((state) => state.get)
   const meshes = useRef<Group>(null)
   const drag = useRef<Drag | null>(null)
   const [preview, setPreview] = useState<WallDragChange | null>(null)
   const selectedPolygon = polygons.find((wall) => wall.id === selectedWallId)
+  const byHost = useMemo(() => {
+    const result = new Map<string, Opening[]>()
+    for (const opening of openings) {
+      const items = result.get(opening.hostWallId)
+      if (items) items.push(opening)
+      else result.set(opening.hostWallId, [opening])
+    }
+    return result
+  }, [openings])
 
   const begin = useEffectEvent((event: PointerEvent) => {
     if (!event.isPrimary || event.button !== 0 || event.altKey || event.metaKey || event.shiftKey) return false
@@ -91,6 +108,7 @@ export function PlacedWalls({ walls, polygons, selectedWallId, onSelect, plan, e
         if (event.pointerType === 'touch' || !meshes.current) return false
         meshes.current.updateWorldMatrix(true, true)
         const hit = rayAt(event)?.intersectObject(meshes.current, true)[0]
+        if (hit?.object.userData.openingId) return false
         const id: unknown = hit?.object.userData.wallId
         if (typeof id !== 'string') return false
         target = { id, kind: polygons.some((wall) => wall.id === id) ? 'polygon' : 'straight' }
@@ -184,11 +202,17 @@ export function PlacedWalls({ walls, polygons, selectedWallId, onSelect, plan, e
 
   return <>
     <group ref={meshes}>
-      {displayedWalls.map((wall) => <WallMesh key={wall.id} wall={wall} selected={wall.id === selectedWallId} onSelect={onSelect} />)}
+      {displayedWalls.map((wall) => <group key={wall.id}>
+        <WallMesh wall={wall} selected={wall.id === selectedWallId} onSelect={onSelect} openings={byHost.get(wall.id)} />
+        {byHost.get(wall.id)?.map((opening) => <OpeningMarker key={opening.id} opening={opening} wall={wall}
+          plan={plan} selected={opening.id === selectedOpeningId} onSelect={onSelectOpening} />)}
+      </group>)}
       {polygons.map((wall) => <PolygonWallMesh key={wall.id}
         wall={wall.id === movingPolygon?.id && translatedOutline ? { ...wall, outline: translatedOutline } : wall}
         selected={wall.id === selectedWallId} onSelect={onSelect} />)}
     </group>
+    {openingPlacement && <OpeningPlacement key={`${plan}:${openingPlacement.tool.kind}:${openingPlacement.tool.move?.id ?? 'new'}`}
+      meshes={meshes} plan={plan} walls={walls} openings={openings} controls={openingPlacement} />}
     {plan && onSelect && selectedOutline && <PolygonOutline points={selectedOutline} closed />}
   </>
 }

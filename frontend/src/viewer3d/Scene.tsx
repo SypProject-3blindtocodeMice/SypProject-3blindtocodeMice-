@@ -16,6 +16,10 @@ type SceneProps = {
   view: ViewMode
   walls: Wall[]
   polygons: PolygonWall[]
+  openings: React.ComponentProps<typeof PlacedWalls>['openings']
+  selectedOpeningId: string | null
+  onSelectOpening: (id: string) => void
+  openingPlacement?: React.ComponentProps<typeof PlacedWalls>['openingPlacement']
   selectedWallId: string | null
   onSelectWall: (id: string) => void
   onDeselectWall: () => void
@@ -106,9 +110,9 @@ function SceneCameras({ view, locked }: { view: ViewMode; locked: boolean }) {
   )
 }
 
-export function Scene({ view, walls, polygons, selectedWallId, onSelectWall, onDeselectWall,
+export function Scene({ view, walls, polygons, openings, selectedOpeningId, onSelectOpening, openingPlacement, selectedWallId, onSelectWall, onDeselectWall,
   drawing, polygonDrawing, wallEditor, wallDragging }: SceneProps) {
-  const drawingActive = !!(drawing || polygonDrawing)
+  const drawingActive = !!(drawing || polygonDrawing || openingPlacement)
   return (
     <>
       <color attach="background" args={['#202830']} />
@@ -116,8 +120,9 @@ export function Scene({ view, walls, polygons, selectedWallId, onSelectWall, onD
       <directionalLight position={[8, 12, 6]} intensity={1.5} />
       <GroundGrid onDeselect={onDeselectWall} />
       <PlacedWalls walls={walls} polygons={polygons} selectedWallId={selectedWallId} plan={view === '2D'}
-        onSelect={drawingActive ? undefined : onSelectWall} editor={wallEditor} />
-      <SceneCameras view={view} locked={wallDragging || !!drawing?.adjusting} />
+        openings={openings} selectedOpeningId={selectedOpeningId} onSelectOpening={drawingActive ? undefined : onSelectOpening}
+        openingPlacement={openingPlacement} onSelect={drawingActive ? undefined : onSelectWall} editor={wallEditor} />
+      <SceneCameras view={view} locked={wallDragging || !!drawing?.adjusting || !!openingPlacement?.adjusting} />
       {drawing && <WallDrawing {...drawing} view={view} walls={walls} />}
       {view === '2D' && polygonDrawing && <PolygonDrawing {...polygonDrawing} />}
     </>

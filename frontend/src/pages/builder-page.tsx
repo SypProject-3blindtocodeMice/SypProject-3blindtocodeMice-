@@ -3,6 +3,8 @@ import { Canvas } from '@react-three/fiber'
 import { ApiError, createWorkspace, getProjects, openProject, saveNewProject, saveProject, type ProjectSummary } from '../api/projects'
 import { clearWalls, connectWalls, createWall, createWallDraft, deleteWall, getWalls, updateWall } from '../api/walls'
 import { createPolygonWall, deletePolygonWall, updatePolygonWall } from '../api/polygon-walls'
+import { createOpening, deleteOpening, updateOpening } from '../api/openings'
+import { openingDefaults, openingLabels, openingProblem, type Opening, type OpeningEdit, type OpeningKind } from '../model/opening'
 import { connectedEndpoints, defaultWallDimensions, moveWall, parseWallDimension, parseWallDimensions, previewWallEdit, snapCandidates, tipWall, turnWall, wallEndpoints, type Point2, type Wall } from '../model/wall'
 import { movePolygonCorner, polygonCornerLimit, translatePolygonOutline, type PolygonWall } from '../model/polygon-wall'
 import { dimensionArrows, emptyDraft, placePoint, stepDraftDimension, type DimensionArrow, type WallDraft } from '../model/wall-draft'
@@ -10,6 +12,7 @@ import { Scene } from '../viewer3d/Scene'
 import type { WallDragChange } from '../viewer3d/PlacedWalls'
 import { camera, type ViewMode } from '../viewer3d/sceneConfig'
 import ControlsHelp from '../components/builder/controls-help'
+import { fieldsForOpening, OpeningFieldsForm, parseOpeningSize, type OpeningFields } from '../components/builder/opening-fields'
 import { ViewToggler } from '../components/view_toggler/view-toggler'
 import './builder-style.css'
 
@@ -38,6 +41,11 @@ type PropertyDraft = { id: string; fields: Partial<WallFields> }
 export default function BuilderPage() {
   const [walls, setWalls] = useState<Wall[]>([])
   const [polygons, setPolygons] = useState<PolygonWall[]>([])
+  const [openings, setOpenings] = useState<Opening[]>([])
+  const [selectedOpeningId, setSelectedOpeningId] = useState<string | null>(null)
+  const [openingDraft, setOpeningDraft] = useState<OpeningFields | null>(null)
+  const [openingTool, setOpeningTool] = useState<{ kind: OpeningKind; moveId?: string } | null>(null)
+  const [placementFields, setPlacementFields] = useState(() => fieldsForOpening(openingDefaults.door))
   const [view, setView] = useState<ViewMode>('2D')
   const wallsRef = useRef(walls)
   wallsRef.current = walls
@@ -79,16 +87,24 @@ export default function BuilderPage() {
   const [panelOpen, setPanelOpen] = useState(true)
   const selectedWall = walls.find((wall) => wall.id === selectedWallId) ?? null
   const selectedPolygon = polygons.find((wall) => wall.id === selectedWallId) ?? null
+  const selectedOpening = openings.find((item) => item.id === selectedOpeningId)
+  const selectedHost = selectedOpening && walls.find((wall) => wall.id === selectedOpening.hostWallId)
+  const openingValues = selectedOpening ? openingDraft ?? fieldsForOpening(selectedOpening, selectedOpening.offset) : null
+  const moveOpening = openingTool?.moveId ? openings.find((item) => item.id === openingTool.moveId) : undefined
+  const openingSize = openingTool && parseOpeningSize(openingTool.kind,
+    view === '3D' ? { ...placementFields, sillHeight: '0' } : placementFields)
   const drawing = draft !== null
   const drawingPolygon = polygonDraft !== null
   const anyDrawing = drawing || drawingPolygon
+  const toolActive = anyDrawing || openingTool !== null
   const wallCount = walls.length + polygons.length
   const draftDimensions = parseWallDimensions(draftDimensionFields)
   const adjusting = drawing && !savingDraft && dimensionKeyHeld
+  const adjustingOpening = !!openingTool && dimensionKeyHeld
   const snapTargets = useMemo(() => snapCandidates(walls), [walls])
   const editorBlocked = !workspaceId || Boolean(projectBusy)
   const projectBlocked = Boolean(projectBusy) || wallBusy || keyboardEdit || wallDragging
-  const canClear = !editorBlocked && !projectBlocked && (wallCount > 0 || anyDrawing)
+  const canClear = !editorBlocked && !projectBlocked && (wallCount > 0 || toolActive)
   const committedWallFields = selectedWall && wallFields(selectedWall)
   const committedPolygonFields = selectedPolygon && { name: selectedPolygon.name, height: String(selectedPolygon.height) }
   const committedFields: Partial<WallFields> = committedWallFields ?? committedPolygonFields ?? {}
@@ -147,7 +163,7 @@ export default function BuilderPage() {
   }), [runWallEdit])
 
   useEffect(() => {
-    if (!selectedWallId || editorBlocked || anyDrawing) return
+    if (!selectedWallId || editorBlocked || toolActive) return
     const activeWallId = selectedWallId
     function handleKeyDown(event: KeyboardEvent) {
       if (projectBusyRef.current || wallBusyRef.current || wallDraggingRef.current || event.altKey || event.ctrlKey || event.metaKey) return
@@ -183,10 +199,10 @@ export default function BuilderPage() {
       window.removeEventListener('keyup', handleKeyUp)
       window.removeEventListener('blur', finishKeyboardEdit)
     }
-  }, [selectedWallId, commit, editorBlocked, anyDrawing])
+  }, [selectedWallId, commit, editorBlocked, toolActive])
 
   function startDrawing() {
-    if (!workspaceId || projectBusyRef.current || wallBusyRef.current || pendingRef.current || drawingPolygon || wallDraggingRef.current) return
+    if (!workspaceId || projectBusyRef.current || wallBusyRef.current || pendingRef.current || drawingPolygon || openingTool || wallDraggingRef.current) return
     changeSelection(null)
     setShowAdd(false)
     setError('')
@@ -194,7 +210,7 @@ export default function BuilderPage() {
   }
 
   function startPolygon() {
-    if (!workspaceId || projectBusyRef.current || wallBusyRef.current || pendingRef.current || drawing || wallDraggingRef.current) return
+    if (!workspaceId || projectBusyRef.current || wallBusyRef.current || pendingRef.current || drawing || openingTool || wallDraggingRef.current) return
     changeSelection(null)
     setShowAdd(false)
     setError('')
@@ -227,7 +243,7 @@ export default function BuilderPage() {
   }
 
   function beginWallDrag(id: string) {
-    if (!workspaceId || projectBusyRef.current || wallBusyRef.current || pendingRef.current || anyDrawing || wallDraggingRef.current) return false
+    if (!workspaceId || projectBusyRef.current || wallBusyRef.current || pendingRef.current || toolActive || wallDraggingRef.current) return false
     changeSelection(id)
     viewportRef.current?.focus({ preventScroll: true })
     wallDraggingRef.current = true
@@ -282,6 +298,7 @@ export default function BuilderPage() {
   function resetDrawing() {
     setDraft(null)
     setPolygonDraft(null)
+    setOpeningTool(null)
     stopDimensionAdjustment()
     setShiftHeld(false)
     setParallel(false)
@@ -332,13 +349,13 @@ export default function BuilderPage() {
     setDimensionKeyHeld(true)
   })
   useEffect(() => {
-    if (!anyDrawing || editorBlocked) return
+    if (!toolActive || editorBlocked) return
     function keyDown(event: KeyboardEvent) {
       if (projectBusyRef.current || wallBusyRef.current) return
       if (drawing && event.key === 'Shift') setShiftHeld(true)
       if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return
       const typing = event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')
-      if (drawing && event.code === 'KeyD' && !typing) {
+      if ((drawing || openingTool) && event.code === 'KeyD' && !typing) {
         event.preventDefault()
         if (!event.repeat) holdDimensionKey()
         return
@@ -350,9 +367,17 @@ export default function BuilderPage() {
         const start = (event.repeat ? arrowStarts.current.get(arrow) : undefined) ?? event.timeStamp
         arrowStarts.current.set(arrow, start)
         const heldMs = event.timeStamp - start
-        setDraftDimensionFields((fields) => ({
-          ...fields, [field]: String(stepDraftDimension(parseWallDimension(fields[field]) ?? defaultWallDimensions[field], arrow, heldMs)),
-        }))
+        if (openingTool) {
+          const dimension = field === 'thickness' ? 'width' : 'height'
+          const fallback = (moveOpening ?? openingDefaults[openingTool.kind])[dimension]
+          setPlacementFields((fields) => ({
+            ...fields, [dimension]: String(stepDraftDimension(parseWallDimension(fields[dimension]) ?? fallback, arrow, heldMs)),
+          }))
+        } else {
+          setDraftDimensionFields((fields) => ({
+            ...fields, [field]: String(stepDraftDimension(parseWallDimension(fields[field]) ?? defaultWallDimensions[field], arrow, heldMs)),
+          }))
+        }
         return
       }
       if (event.repeat) return
@@ -360,7 +385,7 @@ export default function BuilderPage() {
         event.preventDefault()
         cancelFromKeyboard()
       }
-      if (event.key === 'Enter' && !(event.target instanceof HTMLElement && event.target.closest('button, a, input, textarea, select, [contenteditable]'))) {
+      if (anyDrawing && event.key === 'Enter' && !(event.target instanceof HTMLElement && event.target.closest('button, a, input, textarea, select, [contenteditable]'))) {
         event.preventDefault()
         void finishFromKeyboard()
       }
@@ -379,7 +404,7 @@ export default function BuilderPage() {
       window.removeEventListener('keyup', keyUp)
       window.removeEventListener('blur', blur)
     }
-  }, [anyDrawing, drawing, editorBlocked])
+  }, [toolActive, anyDrawing, drawing, editorBlocked, openingTool, moveOpening])
 
   async function addWall(event: React.FormEvent) {
     event.preventDefault()
@@ -447,11 +472,62 @@ export default function BuilderPage() {
     setError('')
   }
 
+  function startOpening(kind: OpeningKind, move?: Opening) {
+    if (editorBlocked || wallBusyRef.current || anyDrawing || pendingRef.current || wallDraggingRef.current) return
+    if (!move) changeSelection(null)
+    setShowAdd(false)
+    setOpeningTool({ kind, moveId: move?.id })
+    setPlacementFields(fieldsForOpening(move ?? openingDefaults[kind]))
+    setError('')
+  }
+
+  function selectOpening(id: string) {
+    if (projectBusyRef.current || wallBusyRef.current || pendingRef.current || wallDraggingRef.current || toolActive) return
+    setSelectedOpeningId(id)
+    setSelectedWallId(null)
+    setPropertyDraft(null)
+    if (id !== selectedOpeningId) setOpeningDraft(null)
+  }
+
+  function commitOpening(edit: OpeningEdit, id?: string) {
+    const host = walls.find((wall) => wall.id === edit.hostWallId)
+    const issue = host ? openingProblem(edit, host, openings, id) : 'Choose an upright straight wall.'
+    if (issue) { setError(issue); return }
+    return runWallEdit(id ? 'Could not update opening' : 'Could not add opening', async (workspace) => {
+      const saved = id ? await updateOpening(workspace, id, edit) : await createOpening(workspace, edit)
+      setOpenings((current) => [...current.filter((item) => item.id !== saved.id), saved])
+      setSelectedOpeningId(saved.id)
+      setOpeningDraft(null)
+      setOpeningTool(null)
+      stopDimensionAdjustment()
+      setDirty(true)
+    })
+  }
+
+  function saveOpening(event: React.FormEvent) {
+    event.preventDefault()
+    if (!selectedOpening || !openingValues || !openingDraft) return
+    const size = parseOpeningSize(selectedOpening.kind, openingValues)
+    if (!size || !openingValues.offset.trim()) { setError('Enter valid opening dimensions and position.'); return }
+    void commitOpening({ ...selectedOpening, ...size, offset: Number(openingValues.offset) }, selectedOpening.id)
+  }
+
+  function removeSelectedOpening() {
+    if (!selectedOpening || !window.confirm(`Delete this ${selectedOpening.kind}?`)) return
+    return runWallEdit('Could not delete opening', async (workspace) => {
+      await deleteOpening(workspace, selectedOpening.id)
+      setOpenings((current) => current.filter((item) => item.id !== selectedOpening.id))
+      changeSelection(null)
+      setDirty(true)
+    })
+  }
+
   async function removeSelectedWall() {
     const selected = selectedWall ?? selectedPolygon
     if (!selected || editorBlocked || wallBusyRef.current || pendingRef.current || wallDraggingRef.current) return
     const { id, name } = selected
-    if (!window.confirm(`Delete "${name}"? This cannot be undone.`)) return
+    const hasOpenings = openings.some((item) => item.hostWallId === id)
+    if (!window.confirm(`Delete "${name}"${hasOpenings ? ' and its openings' : ''}? This cannot be undone.`)) return
     await runWallEdit('Could not delete wall', async (workspace) => {
       setDeleting(true)
       try {
@@ -461,6 +537,7 @@ export default function BuilderPage() {
         } else {
           await deleteWall(workspace, id)
           setWalls((current) => current.filter((wall) => wall.id !== id))
+          setOpenings((current) => current.filter((item) => item.hostWallId !== id))
           setConnection((current) => current.targetWallId === id ? { ...current, targetWallId: '' } : current)
         }
         changeSelection(null)
@@ -479,6 +556,7 @@ export default function BuilderPage() {
         if (wallCount > 0) setDirty(true)
         setWalls([])
         setPolygons([])
+        setOpenings([])
         changeSelection(null)
         setConnection(emptyConnection)
         resetDrawing()
@@ -488,6 +566,8 @@ export default function BuilderPage() {
 
   function changeSelection(id: string | null) {
     setSelectedWallId(id)
+    setSelectedOpeningId(null)
+    setOpeningDraft(null)
     setPropertyDraft((current) => current?.id === id ? current : null)
   }
 
@@ -506,12 +586,13 @@ export default function BuilderPage() {
     finally { projectBusyRef.current = false; setProjectBusy('') }
   }
 
-  function applyProject(id: string, nextProject: ProjectSummary | null, nextWalls: Wall[], nextPolygons: PolygonWall[] = []) {
+  function applyProject(id: string, nextProject: ProjectSummary | null, nextWalls: Wall[], nextPolygons: PolygonWall[] = [], nextOpenings: Opening[] = []) {
     setWorkspaceId(id)
     setProject(nextProject)
     setProjectName(nextProject?.name ?? '')
     setWalls(nextWalls)
     setPolygons(nextPolygons)
+    setOpenings(nextOpenings)
     setDirty(false)
     changeSelection(null)
     setConnection(emptyConnection)
@@ -522,7 +603,7 @@ export default function BuilderPage() {
 
   function saveCurrentProject(asNew: boolean) {
     const name = projectName.trim()
-    if (!workspaceId || !name || anyDrawing || pendingWallForm || (!asNew && !project)) return
+    if (!workspaceId || !name || toolActive || pendingWallForm || openingDraft || (!asNew && !project)) return
     void runProjectAction('Saving project…', 'Could not save project', async () => {
       const saved = asNew || !project
         ? await saveNewProject(workspaceId, name)
@@ -544,7 +625,7 @@ export default function BuilderPage() {
     })
   }
 
-  const unsaved = dirty || anyDrawing || pendingWallForm || showAdd
+  const unsaved = dirty || toolActive || pendingWallForm || openingDraft !== null || showAdd
     || projectName.trim() !== (project?.name ?? '')
 
   function openSavedProject() {
@@ -554,7 +635,7 @@ export default function BuilderPage() {
       if (workspaceId) {
         try {
           const opened = await openProject(workspaceId, openId)
-          applyProject(workspaceId, opened.project, opened.walls, opened.polygonWalls)
+          applyProject(workspaceId, opened.project, opened.walls, opened.polygonWalls, opened.openings)
           return
         } catch (cause) {
           if (!(cause instanceof ApiError && cause.code === 'workspace_unavailable')) throw cause
@@ -563,7 +644,7 @@ export default function BuilderPage() {
       }
       const { workspaceId: id } = await createWorkspace()
       const opened = await openProject(id, openId)
-      applyProject(id, opened.project, opened.walls, opened.polygonWalls)
+      applyProject(id, opened.project, opened.walls, opened.polygonWalls, opened.openings)
     })
   }
 
@@ -576,19 +657,36 @@ export default function BuilderPage() {
   }
 
   return <div className={`builder ${panelOpen ? 'panel-open' : 'panel-closed'}`}>
-    <section ref={viewportRef} tabIndex={-1} className={`viewport${anyDrawing ? ' viewport-drawing' : ''}${wallDragging ? ' viewport-moving' : ''}`} aria-label={`${view} building viewport`}>
-      <Canvas camera={camera} onPointerMissed={() => !anyDrawing && selectWall(null)}>
+    <section ref={viewportRef} tabIndex={-1} className={`viewport${toolActive ? ' viewport-drawing' : ''}${wallDragging ? ' viewport-moving' : ''}`} aria-label={`${view} building viewport`}>
+      <Canvas camera={camera} onPointerMissed={() => !toolActive && selectWall(null)}>
         <Scene view={view} walls={walls} polygons={polygons} selectedWallId={selectedWallId} onSelectWall={selectWall}
-          onDeselectWall={() => !anyDrawing && selectWall(null)}
+          onDeselectWall={() => !toolActive && selectWall(null)}
+          openings={openings} selectedOpeningId={selectedOpeningId} onSelectOpening={selectOpening}
+          openingPlacement={openingTool ? {
+            disabled: editorBlocked || wallBusy,
+            adjusting: adjustingOpening,
+            tool: { kind: openingTool.kind, move: moveOpening, size: openingSize },
+            onPick: (edit) => {
+              if (dimensionKeyRef.current) return
+              viewportRef.current?.focus({ preventScroll: true })
+              void commitOpening(edit, openingTool.moveId)
+            },
+            onInvalid: setError,
+          } : undefined}
           drawing={draft ? { draft, dimensions: draftDimensions, adjusting, parallel: parallel || shiftHeld, saving: editorBlocked || wallBusy, targets: snapTargets, onPlace: addDraftPoint } : undefined}
           polygonDrawing={polygonDraft ? { outline: polygonDraft, disabled: editorBlocked || wallBusy, onPoint: addPolygonPoint, onClose: finishPolygon } : undefined}
           wallEditor={{ disabled: editorBlocked || wallBusy || keyboardEdit, onBegin: beginWallDrag, onEnd: finishWallDrag }}
           wallDragging={wallDragging} />
       </Canvas>
-      {adjusting && <div className="dimension-adjust-overlay">
+      {(adjusting || adjustingOpening) && <div className={`dimension-adjust-overlay${adjustingOpening ? ' dimension-adjust-overlay--pass-through' : ''}`}>
         <div className="dimension-adjust-readout">
-          <strong>Height {draftDimensions ? `${draftDimensions.height} m` : '—'} · Thickness {draftDimensions ? `${draftDimensions.thickness} m` : '—'}</strong>
-          <span>↑↓ for height · ←→ for thickness</span>
+          {adjustingOpening ? <>
+            <strong>Height {openingSize ? `${openingSize.height} m` : '—'} · Width {openingSize ? `${openingSize.width} m` : '—'}</strong>
+            <span>↑↓ for height · ←→ for width</span>
+          </> : <>
+            <strong>Height {draftDimensions ? `${draftDimensions.height} m` : '—'} · Thickness {draftDimensions ? `${draftDimensions.thickness} m` : '—'}</strong>
+            <span>↑↓ for height · ←→ for thickness</span>
+          </>}
         </div>
       </div>}
     </section>
@@ -621,12 +719,12 @@ export default function BuilderPage() {
             <label className="field">Project name<input className="input" value={projectName} disabled={projectBlocked}
               onChange={(e) => setProjectName(e.target.value)} placeholder="e.g. Ground floor sketch" /></label>
             <div className="form-grid">
-              <button type="button" className="btn btn-primary" disabled={projectBlocked || !project || !projectName.trim() || anyDrawing || pendingWallForm} onClick={() => saveCurrentProject(false)}>Save</button>
-              <button type="button" className="btn" disabled={projectBlocked || !projectName.trim() || anyDrawing || pendingWallForm} onClick={() => saveCurrentProject(true)}>Save New</button>
+              <button type="button" className="btn btn-primary" disabled={projectBlocked || !project || !projectName.trim() || toolActive || pendingWallForm || !!openingDraft} onClick={() => saveCurrentProject(false)}>Save</button>
+              <button type="button" className="btn" disabled={projectBlocked || !projectName.trim() || toolActive || pendingWallForm || !!openingDraft} onClick={() => saveCurrentProject(true)}>Save New</button>
             </div>
-            <p className="wall-hint">{anyDrawing ? 'Finish or cancel the drawing before saving the project.'
-               : pendingWallForm ? 'Apply or discard the wall property changes before saving the project.'
-                : 'Wall edits stay in this tab until you save the project.'}</p>
+            <p className="wall-hint">{toolActive ? 'Finish or cancel the active tool before saving the project.'
+               : pendingWallForm || openingDraft ? 'Apply or discard the property changes before saving the project.'
+                : 'Edits stay in this tab until you save the project.'}</p>
           </> : !projectBusy && <button type="button" className="btn btn-block" onClick={startEmptyWorkspace}>Start empty</button>}
           <button type="button" className="btn btn-block" disabled={projectBlocked} onClick={listSavedProjects}>{projects === null ? 'Browse saved projects' : 'Refresh saved projects'}</button>
           {projects?.length === 0 && <p className="wall-hint">No saved projects yet.</p>}
@@ -640,10 +738,10 @@ export default function BuilderPage() {
 
         <fieldset className="builder-wall-tools" aria-label="Wall tools" disabled={editorBlocked || wallBusy || keyboardEdit || wallDragging}>
         <section className="panel-section">
-          <div className="form-grid wall-tool-choice">
-            <button type="button" className="btn btn-primary" aria-pressed={drawing} disabled={savingDraft || clearing || drawingPolygon} onClick={drawing ? cancelDrawing : startDrawing}>Draw wall</button>
-            <button type="button" className="btn" aria-pressed={drawingPolygon} disabled={drawing || clearing} onClick={drawingPolygon ? cancelDrawing : startPolygon}>Polygon wall</button>
-          </div>
+           <div className="form-grid wall-tool-choice">
+             <button type="button" className="btn btn-primary" aria-pressed={drawing} disabled={savingDraft || clearing || drawingPolygon || !!openingTool} onClick={drawing ? cancelDrawing : startDrawing}>Draw wall</button>
+             <button type="button" className="btn" aria-pressed={drawingPolygon} disabled={drawing || clearing || !!openingTool} onClick={drawingPolygon ? cancelDrawing : startPolygon}>Polygon wall</button>
+           </div>
           {draft ? <div className="wall-form">
             <p className="wall-hint" role="status">{draft.tip ? `${draft.segments.length} draft segments. Click or tap to place the next point.` : 'Click or tap the grid to place the first point.'} Drag to navigate; scroll or pinch to zoom.</p>
              <div className="form-grid">{dimensionKeys.map((key) => <label key={key} className="field">{fieldLabels[key]} (m)<input className="input" type="number" step="any" required disabled={savingDraft || clearing} value={draftDimensionFields[key]} aria-invalid={parseWallDimension(draftDimensionFields[key]) === null} aria-describedby="pencil-dimensions-hint" onChange={(e) => setDraftDimensionFields({ ...draftDimensionFields, [key]: e.target.value })} /></label>)}</div>
@@ -667,13 +765,55 @@ export default function BuilderPage() {
               <button type="button" className="btn" disabled={!polygonDraft.length} onClick={() => { setPolygonDraft(polygonDraft.slice(0, -1)); setError('') }}>Undo last corner</button>
             </div>
             <button type="button" className="btn btn-block" onClick={cancelDrawing}>Cancel (Esc)</button>
-          </div> : <button type="button" className="btn btn-block" onClick={() => setShowAdd((value) => !value)}>{showAdd ? 'Cancel' : '+ Add wall by coordinates'}</button>}
+           </div> : !openingTool && <button type="button" className="btn btn-block" onClick={() => setShowAdd((value) => !value)}>{showAdd ? 'Cancel' : '+ Add wall by coordinates'}</button>}
           {showAdd && <form onSubmit={addWall} className="wall-form">
             <h2>New wall <span>(metres)</span></h2>
             <label className="field">Name<input className="input" required placeholder="Living room north" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
             <div className="form-grid">{fieldKeys.map((key) => <label key={key} className="field">{fieldLabels[key]}<input className="input" type="number" step="any" required value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>)}</div>
              <button type="submit" className="btn btn-primary btn-block" disabled={clearing}>Add wall</button>
           </form>}
+         </section>
+
+        <section className="panel-section" aria-labelledby="builder-openings">
+          <h2 id="builder-openings">Doors and windows <span className="count">{openings.length}</span></h2>
+          <div className="form-grid">
+            {(['door', 'window'] as const).map((kind) => <button key={kind} type="button" className="btn"
+              disabled={anyDrawing || !!openingTool || !walls.some((wall) => wall.tiltDegrees === 0)}
+              onClick={() => startOpening(kind)}>Add {openingLabels[kind]}</button>)}
+          </div>
+          {openingTool ? <div className="wall-form">
+            <p className="wall-hint" role="status">{moveOpening ? 'Click a new position on the same wall.'
+              : view === '3D' ? 'Point at an upright straight wall to preview, then click to place.'
+                : 'Point along an upright straight wall to preview, then click to place.'}
+              {openingTool.kind === 'window' && view === '3D' ? ' The window follows the pointer height.' : ''}</p>
+             <OpeningFieldsForm fields={placementFields} kind={openingTool.kind}
+               positioning={view === '2D' ? 'plan' : 'perspective'} onChange={setPlacementFields} />
+             <p className="wall-hint">Hold <kbd>D</kbd> and use <kbd>↑</kbd>/<kbd>↓</kbd> for height or <kbd>←</kbd>/<kbd>→</kbd> for width. Release <kbd>D</kbd> to place.</p>
+            <button type="button" className="btn btn-block" onClick={cancelDrawing}>Cancel (Esc)</button>
+          </div> : <>
+            <p className="wall-hint">Cutouts are available on upright straight walls in either view.</p>
+            {selectedOpening && selectedHost && openingValues && <div className="wall-form">
+              <h3>{openingLabels[selectedOpening.kind]} on {selectedHost.name}</h3>
+              <form className="wall-form" onSubmit={saveOpening}>
+                <OpeningFieldsForm fields={openingValues} kind={selectedOpening.kind} positioning="numeric" onChange={setOpeningDraft} />
+                <button type="submit" className="btn btn-primary btn-block" disabled={!openingDraft}>Apply opening edit</button>
+                {openingDraft && <button type="button" className="btn btn-block"
+                  onClick={() => { setOpeningDraft(null); setError('') }}>Discard opening edit</button>}
+              </form>
+              <div className="form-grid">
+                <button type="button" className="btn" disabled={anyDrawing || !!openingDraft}
+                  onClick={() => startOpening(selectedOpening.kind, selectedOpening)}>Move in view</button>
+                <button type="button" className="btn btn-danger" onClick={removeSelectedOpening}>Delete opening</button>
+              </div>
+            </div>}
+            {!!openings.length && <ul className="wall-list">
+              {openings.map((item) => <li key={item.id}>
+                <button type="button" disabled={anyDrawing} className={item.id === selectedOpeningId ? 'selected' : ''}
+                  onClick={() => selectOpening(item.id)}><span>{openingLabels[item.kind]} · {walls.find((wall) => wall.id === item.hostWallId)?.name}</span>
+                  <small>{item.offset.toFixed(2)} m from start</small></button>
+              </li>)}
+            </ul>}
+          </>}
         </section>
 
         {selectedWall && wallEdit && <section className="panel-section wall-details" aria-labelledby="wall-properties">
@@ -733,8 +873,8 @@ export default function BuilderPage() {
               {!selectedWallId && !anyDrawing && <p className="wall-hint">Select a wall to edit its properties. {view === '2D'
                 ? 'Drag a wall to move it.' : 'Then hold Ctrl and left-drag in the viewport to move it.'}</p>}
               <ul className="wall-list">
-                {walls.map((wall) => <li key={wall.id}><button type="button" disabled={anyDrawing} className={selectedWallId === wall.id ? 'selected' : ''} onClick={() => selectWall(wall.id)}><span>{wall.name}</span><small>{wall.length.toFixed(2)} m</small></button></li>)}
-                {polygons.map((wall) => <li key={wall.id}><button type="button" disabled={anyDrawing} className={selectedWallId === wall.id ? 'selected' : ''} onClick={() => selectWall(wall.id)}><span>{wall.name}</span><small>{wall.outline.length} corners</small></button></li>)}
+                {walls.map((wall) => <li key={wall.id}><button type="button" disabled={toolActive} className={selectedWallId === wall.id ? 'selected' : ''} onClick={() => selectWall(wall.id)}><span>{wall.name}</span><small>{wall.length.toFixed(2)} m</small></button></li>)}
+                {polygons.map((wall) => <li key={wall.id}><button type="button" disabled={toolActive} className={selectedWallId === wall.id ? 'selected' : ''} onClick={() => selectWall(wall.id)}><span>{wall.name}</span><small>{wall.outline.length} corners</small></button></li>)}
               </ul>
             </>}
           <button type="button" className="btn btn-danger btn-block" disabled={!canClear} onClick={clearAll}>{clearing ? 'Clearing…' : 'Clear all'}</button>

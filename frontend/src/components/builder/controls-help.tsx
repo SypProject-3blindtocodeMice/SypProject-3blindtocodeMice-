@@ -103,6 +103,7 @@ export default function ControlsHelp({ view }: { view: ViewMode }) {
           {keyboardControls.map((control) => <ControlRow key={control.action} control={control} className="only-keyboard" />)}
         </ul>
         <p>Wall properties are available for both wall types. Keyboard shortcuts apply to the selected straight wall.</p>
+        <p>Use Add Door or Add Window, then click or tap an upright straight wall. Hold <kbd>D</kbd> and use <kbd>↑</kbd>/<kbd>↓</kbd> for height and <kbd>←</kbd>/<kbd>→</kbd> for width before placing.</p>
       </div>
     </div>
   )

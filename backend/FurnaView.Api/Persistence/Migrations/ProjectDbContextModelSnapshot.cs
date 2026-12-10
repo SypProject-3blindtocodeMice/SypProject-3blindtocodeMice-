@@ -36,6 +36,45 @@ namespace FurnaView.Api.Persistence.Migrations
                     b.ToTable("Anchors", (string)null);
                 });
 
+            modelBuilder.Entity("FurnaView.Api.Persistence.ProjectOpeningRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("Height")
+                        .HasColumnType("REAL");
+
+                    b.Property<Guid>("HostWallId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("Offset")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("SillHeight")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("Width")
+                        .HasColumnType("REAL");
+
+                    b.HasKey("ProjectId", "Id");
+
+                    b.HasIndex("ProjectId", "HostWallId");
+
+                    b.ToTable("Openings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Openings_Dimensions", "\"Offset\" >= 0 AND Width > 0 AND Height > 0 AND SillHeight >= 0");
+
+                            t.HasCheckConstraint("CK_Openings_Kind", "Kind = 'window' OR (Kind = 'door' AND SillHeight = 0)");
+                        });
+                });
+
             modelBuilder.Entity("FurnaView.Api.Persistence.ProjectPolygonCornerRecord", b =>
                 {
                     b.Property<Guid>("ProjectId")
@@ -153,6 +192,15 @@ namespace FurnaView.Api.Persistence.Migrations
                     b.HasOne("FurnaView.Api.Persistence.ProjectRecord", null)
                         .WithMany()
                         .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FurnaView.Api.Persistence.ProjectOpeningRecord", b =>
+                {
+                    b.HasOne("FurnaView.Api.Persistence.ProjectWallRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "HostWallId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
