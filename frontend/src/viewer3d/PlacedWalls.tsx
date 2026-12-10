@@ -1,7 +1,9 @@
+import { useThree } from '@react-three/fiber'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import type { Group } from 'three'
+import { PerspectiveCamera, Vector3, type Group } from 'three'
 import { movePolygonCorner, translatePolygonOutline, type PolygonWall } from '../model/polygon-wall'
 import { moveWall, previewWallEdit, type Point2, type Wall } from '../model/wall'
+import { createPerspectiveFloorDrag } from './floor-drag'
 import { usePlanPointer } from './plan-pointer'
 import { PolygonOutline, PolygonWallMesh } from './PolygonWall'
 import { WallMesh } from './WallMesh'
@@ -16,7 +18,7 @@ type Drag = {
   pointerId: number
   screenX: number
   screenY: number
-  start: Point2
+  deltaAt: (event: PointerEvent) => Point2 | null
   target: DragTarget
 }
 
@@ -37,46 +39,76 @@ const dragThreshold = 4
 
 export function PlacedWalls({ walls, polygons, selectedWallId, onSelect, plan, editor }: PlacedWallsProps) {
   const { canvas, pointAt, rayAt, nearestCorner } = usePlanPointer()
+  const get = useThree((state) => state.get)
   const meshes = useRef<Group>(null)
   const drag = useRef<Drag | null>(null)
   const [preview, setPreview] = useState<WallDragChange | null>(null)
   const selectedPolygon = polygons.find((wall) => wall.id === selectedWallId)
 
   const begin = useEffectEvent((event: PointerEvent) => {
-    if (!onSelect || editor.disabled || drag.current || !event.isPrimary || event.button !== 0
-      || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
-    const start = pointAt(event)
-    if (!start) return false
+    if (!event.isPrimary || event.button !== 0 || event.altKey || event.metaKey || event.shiftKey) return false
+    const perspectiveMove = !plan && event.ctrlKey && event.pointerType === 'mouse'
+    if (plan ? event.ctrlKey : !perspectiveMove) return false
 
-    let target: DragTarget
-    const corner = selectedPolygon ? nearestCorner(event, selectedPolygon.outline) : -1
-    if (selectedPolygon && corner >= 0) {
-      target = { id: selectedPolygon.id, kind: 'corner', index: corner, point: selectedPolygon.outline[corner] }
-    } else {
-      // Touch still pans with one finger. Only a selected corner handle intercepts it.
-      if (event.pointerType === 'touch' || !meshes.current) return false
-      meshes.current.updateWorldMatrix(true, true)
-      const hit = rayAt(event)?.intersectObject(meshes.current, true)[0]
-      const id: unknown = hit?.object.userData.wallId
-      if (typeof id !== 'string') return false
-      target = { id, kind: polygons.some((wall) => wall.id === id) ? 'polygon' : 'straight' }
+    function reserve() {
+      // Capture the shortcut before OrbitControls can turn Ctrl+left into a pan.
+      event.stopImmediatePropagation()
+      event.preventDefault()
     }
 
-    if (!editor.onBegin(target.id)) return false
-    // Reserve the gesture before the camera's pan listener handles pointerdown.
-    event.stopImmediatePropagation()
-    event.preventDefault()
+    if (perspectiveMove) reserve()
+    if (!onSelect || editor.disabled || drag.current) return perspectiveMove
+
+    let target: DragTarget
+    let deltaAt: Drag['deltaAt']
+    if (perspectiveMove) {
+      const { camera } = get()
+      if (!(camera instanceof PerspectiveCamera) || !selectedWallId) return true
+      const wall = walls.find((item) => item.id === selectedWallId)
+      const points = selectedPolygon?.outline ?? (wall ? [wall.start, wall.end] : null)
+      if (!points?.length) return true
+      const anchor = new Vector3()
+      for (const point of points) {
+        anchor.x += point.x / points.length
+        anchor.z += point.z / points.length
+      }
+      anchor.y = (selectedPolygon?.height ?? wall?.height ?? 0) / 2
+      const project = createPerspectiveFloorDrag(camera, anchor, canvas.getBoundingClientRect().height)
+      deltaAt = (next) => project(next.clientX - event.clientX, next.clientY - event.clientY)
+      target = { id: selectedWallId, kind: selectedPolygon ? 'polygon' : 'straight' }
+    } else {
+      const start = pointAt(event)
+      if (!start) return false
+      deltaAt = (next) => {
+        const point = pointAt(next)
+        return point && { x: point.x - start.x, z: point.z - start.z }
+      }
+      const corner = selectedPolygon ? nearestCorner(event, selectedPolygon.outline) : -1
+      if (selectedPolygon && corner >= 0) {
+        target = { id: selectedPolygon.id, kind: 'corner', index: corner, point: selectedPolygon.outline[corner] }
+      } else {
+        // Touch still pans with one finger. Only a selected corner handle intercepts it.
+        if (event.pointerType === 'touch' || !meshes.current) return false
+        meshes.current.updateWorldMatrix(true, true)
+        const hit = rayAt(event)?.intersectObject(meshes.current, true)[0]
+        const id: unknown = hit?.object.userData.wallId
+        if (typeof id !== 'string') return false
+        target = { id, kind: polygons.some((wall) => wall.id === id) ? 'polygon' : 'straight' }
+      }
+    }
+
+    if (!editor.onBegin(target.id)) return perspectiveMove
+    if (!perspectiveMove) reserve()
     canvas.setPointerCapture(event.pointerId)
-    drag.current = { pointerId: event.pointerId, screenX: event.clientX, screenY: event.clientY, start, target }
+    drag.current = { pointerId: event.pointerId, screenX: event.clientX, screenY: event.clientY, deltaAt, target }
     return true
   })
 
   function candidate(event: PointerEvent, gesture: Drag): WallDragChange | null {
     if (Math.hypot(event.clientX - gesture.screenX, event.clientY - gesture.screenY) < dragThreshold) return null
-    const point = pointAt(event)
-    if (!point) return null
-    const dx = point.x - gesture.start.x
-    const dz = point.z - gesture.start.z
+    const delta = gesture.deltaAt(event)
+    if (!delta) return null
+    const { x: dx, z: dz } = delta
     const { id, kind } = gesture.target
     if (kind === 'corner') {
       const { index, point: original } = gesture.target
@@ -100,7 +132,6 @@ export function PlacedWalls({ walls, polygons, selectedWallId, onSelect, plan, e
   })
 
   useEffect(() => {
-    if (!plan) return
     let suppressClick = false
     function down(event: PointerEvent) {
       if (event.isPrimary) suppressClick = begin(event)
@@ -108,7 +139,7 @@ export function PlacedWalls({ walls, polygons, selectedWallId, onSelect, plan, e
     function click(event: MouseEvent) {
       if (!suppressClick) return
       suppressClick = false
-      // The press already selected the wall. Don't let a click after release deselect it.
+      // Don't let a captured drag end in a click that changes selection.
       event.stopImmediatePropagation()
     }
     const track = (event: PointerEvent) => move(event)

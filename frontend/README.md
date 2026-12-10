@@ -37,7 +37,9 @@ Click or tap to start a wall, then place points to pin segments. Use **Shift** o
 
 Click or tap a wall to open **Wall properties**, or select it from the wall list. Click or tap empty space in the viewport to deselect it.
 
-- In **2D**, left-drag a straight wall or the inside of a polygon wall to move it. Shared straight-wall endpoints move together. On a selected polygon wall, drag a blue corner to reshape the outline (mouse or touch). Press **Esc** to cancel a drag.
+- In **2D**, left-drag a straight wall or the inside of a polygon wall to move it. On a selected polygon wall, drag a blue corner to reshape the outline (mouse or touch).
+- In **3D**, select either wall type, then hold **Ctrl** and left-drag in the viewport to move it along the floor without moving the camera. Regular left- and right-drag still move the camera.
+- Shared straight-wall endpoints move together in either view. Press **Esc** to cancel a wall drag.
 - Use **Wall properties** to edit the name and height of either wall type, plus the endpoint coordinates, thickness and tilt of straight walls. Polygon thickness is set by its outline. Click **Apply wall edit** to keep the property changes in the workspace.
 - Use the project's **Save** or **Save New** to keep your changes for the next time you open it. Switch to **3D** to inspect the changed walls.
 

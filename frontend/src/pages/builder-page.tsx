@@ -679,8 +679,8 @@ export default function BuilderPage() {
         {selectedWall && wallEdit && <section className="panel-section wall-details" aria-labelledby="wall-properties">
           <h2 id="wall-properties">Wall properties <span className="count">Straight</span></h2>
           <p className="wall-hint">Length: {selectedWall.length.toFixed(2)} m. {view === '2D'
-            ? 'Drag the wall in the plan to move it. Connected endpoints move with it.'
-            : 'Switch to 2D to drag the wall in the plan.'}</p>
+            ? 'Drag the wall in the plan to move it.'
+            : 'Hold Ctrl and left-drag in the viewport to move this wall.'} Connected endpoints move with it.</p>
           <form onSubmit={saveWall} className="wall-form">
             <label className="field">Name<input className="input" required value={wallEdit.name} onChange={(e) => changeProperty('name', e.target.value)} /></label>
             <div className="form-grid">{fieldKeys.map((key) => <label key={key} className="field">{fieldLabels[key]} (m)<input className="input" type="number" step="any" required value={wallEdit[key]} onChange={(e) => changeProperty(key, e.target.value)} /></label>)}</div>
@@ -715,7 +715,7 @@ export default function BuilderPage() {
           <h2 id="wall-properties">Wall properties <span className="count">Polygon</span></h2>
           <p className="wall-hint">{selectedPolygon.outline.length} corners. {view === '2D'
             ? 'Drag the outline’s interior to move the wall, or a blue corner to reshape it.'
-            : 'Switch to 2D to move or reshape this wall.'}</p>
+            : 'Hold Ctrl and left-drag in the viewport to move this wall. Switch to 2D to reshape it.'}</p>
           <form onSubmit={savePolygon} className="wall-form">
             <label className="field">Name<input className="input" required value={polygonEdit.name} onChange={(e) => changeProperty('name', e.target.value)} /></label>
             <label className="field">Height (m)<input className="input" type="number" step="any" required value={polygonEdit.height} onChange={(e) => changeProperty('height', e.target.value)} /></label>
@@ -730,7 +730,8 @@ export default function BuilderPage() {
           {wallCount === 0
             ? <p className="empty">No walls yet. Add your first wall to see it on the grid.</p>
             : <>
-              {!selectedWallId && !anyDrawing && <p className="wall-hint">Select a wall to edit its properties. In 2D, drag a wall to move it.</p>}
+              {!selectedWallId && !anyDrawing && <p className="wall-hint">Select a wall to edit its properties. {view === '2D'
+                ? 'Drag a wall to move it.' : 'Then hold Ctrl and left-drag in the viewport to move it.'}</p>}
               <ul className="wall-list">
                 {walls.map((wall) => <li key={wall.id}><button type="button" disabled={anyDrawing} className={selectedWallId === wall.id ? 'selected' : ''} onClick={() => selectWall(wall.id)}><span>{wall.name}</span><small>{wall.length.toFixed(2)} m</small></button></li>)}
                 {polygons.map((wall) => <li key={wall.id}><button type="button" disabled={anyDrawing} className={selectedWallId === wall.id ? 'selected' : ''} onClick={() => selectWall(wall.id)}><span>{wall.name}</span><small>{wall.outline.length} corners</small></button></li>)}

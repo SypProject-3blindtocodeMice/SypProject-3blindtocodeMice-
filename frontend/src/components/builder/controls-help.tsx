@@ -4,9 +4,10 @@ import './controls-help-style.css'
 
 type Control = { keys: string[]; action: string }
 
-const keyboardKeys = ['Shift', '←', '→', '↑', '↓']
+const keyboardKeys = ['Ctrl', 'Shift', '←', '→', '↑', '↓']
 
 const pointerControls: Control[] = [
+  { keys: ['Ctrl', 'Left-drag'], action: 'Move the selected wall along the floor' },
   { keys: ['Left-drag'], action: 'Orbit the camera' },
   { keys: ['Right-drag'], action: 'Pan the camera' },
   { keys: ['Scroll'], action: 'Zoom in and out' },
