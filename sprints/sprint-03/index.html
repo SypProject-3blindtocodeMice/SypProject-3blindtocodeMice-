@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FurnaView · Sprint 03 Review</title>
+  </head>
+  <body>
+    <main class="reveal">
+      <div class="slides">
+        <section id="title" class="dark" data-background-color="#103e33">
+          <div class="hero">
+            <div>
+              <p class="eyebrow"><span class="mark"></span> FurnaView / Sprint 03</p>
+              <h1>Custom walls.<br />Saved projects.</h1>
+              <p class="lead">Draw walls that taper or change shape. Save the layout as a project and pick up where you left off.</p>
+              <p class="date">Sprint 03 review</p>
+            </div>
+            <svg class="hero-art" viewBox="0 0 442 440" aria-hidden="true">
+              <defs>
+                <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+                  <path d="M22 0H0V22" fill="none" stroke="#90c5ac" stroke-opacity=".27" />
+                </pattern>
+              </defs>
+              <rect x="1" y="1" width="440" height="438" rx="31" fill="#164b3d" stroke="#6b9f88" />
+              <rect x="25" y="24" width="392" height="392" rx="13" fill="url(#grid)" />
+              <path d="M110 327V100H329V219" fill="none" stroke="#c6efdc" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M164 167H285L279 186L164 209Z" fill="#d4f4a8" stroke="#c6efdc" stroke-width="3" stroke-linejoin="round" />
+              <g fill="#e1ffc7">
+                <circle cx="110" cy="100" r="8" /><circle cx="329" cy="100" r="8" />
+                <circle cx="110" cy="327" r="8" /><circle cx="329" cy="219" r="8" />
+              </g>
+              <circle cx="344" cy="344" r="48" fill="#d4f4a8" stroke="#103e33" stroke-width="7" />
+              <path d="m327 344 11 11 23-25" fill="none" stroke="#103e33" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <aside class="notes"><p>Open with two changes that work together. A wall no longer has to be a strip of constant thickness: the new tool lets you draw its outline. And the layout is no longer tied to the running app: you can name it, save it, reopen it after a restart, and continue editing. The artwork is an illustration, not a screenshot.</p></aside>
+        </section>
+
+        <section id="builder">
+          <p class="eyebrow"><span class="mark"></span> 01 / In the builder</p>
+          <h2>How you save and reopen a project</h2>
+          <div class="steps">
+            <article class="card mint">
+              <span class="badge" aria-hidden="true">01</span>
+              <h3>Save New</h3>
+              <p>Name your first sketch, or save an alternative layout as a separate project.</p>
+            </article>
+            <article class="card">
+              <span class="badge" aria-hidden="true">02</span>
+              <h3>Open</h3>
+              <p>Choose a project from the list to load its last saved layout.</p>
+            </article>
+            <article class="card">
+              <span class="badge" aria-hidden="true">03</span>
+              <h3>Save</h3>
+              <p>Keep your latest changes in the same project, without creating a duplicate.</p>
+            </article>
+          </div>
+          <p class="takeaway">For example: keep “Original layout” and “Renovation option” as two separate projects.</p>
+          <aside class="notes"><p>Use a renovation example: open the original layout, try a change, and choose Save New to keep the alternative. If you mean to update the original instead, choose Save. Open is under Browse saved projects.</p></aside>
+        </section>
+
+        <section id="polygon">
+          <p class="eyebrow"><span class="mark"></span> 02 / Polygon Wall</p>
+          <h2>Draw the wall to fit the plan</h2>
+          <div class="split">
+            <figure class="diagram">
+              <svg viewBox="0 0 600 355" role="img" aria-labelledby="polygon-title">
+                <title id="polygon-title">The outline of a tapered wall before and after dragging one corner outward</title>
+                <path d="M110 95H472L431 145L110 161Z" fill="#b6dcbe" stroke="#086047" stroke-width="5" stroke-linejoin="round" />
+                <path class="ghost" d="M472 95L414 119L110 161" />
+                <circle class="point" cx="110" cy="95" r="8" />
+                <circle class="point" cx="472" cy="95" r="8" />
+                <circle class="point" cx="110" cy="161" r="8" />
+                <circle class="point" cx="431" cy="145" r="11" />
+                <path class="annotation" d="M431 162v24l25 23" />
+                <text class="svg-label" x="346" y="238">Drag a corner</text>
+                <text class="svg-label" x="110" y="298">Example: a tapered wall</text>
+              </svg>
+            </figure>
+            <div class="side-copy">
+              <p class="big">Make a wall wider at one end or fit it to an angled space.</p>
+              <p>Click around the outline in 2D and set the height. Drag a corner to reshape the wall, then switch to 3D to see the result.</p>
+            </div>
+          </div>
+          <aside class="notes"><p>Use a tapered wall as the example: one end needs to be wider to fit the layout. Click around the outline, set the height and choose Finish outline. Drag a corner, then switch to 3D. The faint line shows the earlier shape. If an edit crosses the outline, FurnaView keeps the previous shape.</p></aside>
+        </section>
+
+        <section id="model">
+          <p class="eyebrow"><span class="mark"></span> 03 / What comes back</p>
+          <h2>The reopened layout is still editable</h2>
+          <div class="split">
+            <figure class="diagram">
+              <svg viewBox="0 0 600 355" role="img" aria-labelledby="corner-title">
+                <title id="corner-title">Two walls move together at their shared corner</title>
+                <path class="ghost" d="M104 237H432V74" />
+                <path class="wall" d="M104 237H325L432 74" />
+                <circle class="point" cx="104" cy="237" r="8" />
+                <circle class="point" cx="432" cy="74" r="8" />
+                <circle class="point" cx="325" cy="237" r="13" />
+                <path class="annotation" d="M325 254v23l-35 21" />
+                <text class="svg-label" x="146" y="323">One shared corner</text>
+              </svg>
+            </figure>
+            <div class="side-copy">
+              <p class="big">Reopen both kinds of wall and keep editing.</p>
+              <p>A tapered wall keeps its shape and height. If two ordinary walls shared a corner, moving it still moves both walls.</p>
+            </div>
+          </div>
+          <aside class="notes"><p>Reopening is more useful than viewing a static picture: you can still drag a tapered wall’s corners. For connected ordinary walls, the faint line shows the old position and the dark lines show how both walls follow their shared corner. You don’t have to reconnect them after reopening.</p></aside>
+        </section>
+
+        <section id="safeguards">
+          <p class="eyebrow"><span class="mark"></span> 04 / Drafts and saved projects</p>
+          <h2>You decide which changes to save</h2>
+          <div class="comparison">
+            <article class="card">
+              <h3>Try changes in a draft</h3>
+              <p>Edits stay in your tab until you save. If you open another project, FurnaView asks before replacing unsaved work.</p>
+            </article>
+            <article class="card mint">
+              <h3>Keep the last successful save</h3>
+              <p>If a save fails, the project you already saved stays intact. A draft from an older tab can’t overwrite a newer save.</p>
+            </article>
+          </div>
+          <aside class="notes"><p>Example: two tabs open the same saved project. The first tab saves a change. If the second tab saves from its older copy, the builder shows a conflict instead of discarding the first change. The second tab keeps its draft. The local project database saves the update as a whole; if part of the write fails, the previous saved copy stays intact.</p></aside>
+        </section>
+
+        <section id="demo" class="dark" data-background-color="#103e33">
+          <p class="eyebrow"><span class="mark"></span> 05 / Live demo</p>
+          <h2>Save, restart, and carry on editing</h2>
+          <ol class="demo-strip">
+            <li><span>01</span> Draw a tapered wall</li>
+            <li><span>02</span> Look in 3D and save</li>
+            <li><span>03</span> Restart and open it</li>
+            <li><span>04</span> Drag a corner and save again</li>
+          </ol>
+          <p class="takeaway">The same wall reopens at its saved shape and height. It is still editable, and Save updates the same project.</p>
+          <aside class="notes"><p>Draw a tapered wall, move a corner, and switch to 3D before saving. Name the project and choose Save New. Restart the backend, reload the builder, and reopen the saved project. Drag another polygon corner and click Save. Show that the same project appears once in the list. The README has the rehearsal steps and a fallback.</p></aside>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

@@ -1,3 +1,4 @@
 # Sprint presentations
 
-Each sprint has its own folder. Start with [Sprint 1](sprint-1/README.md); use the same pattern for future sprint reviews.
+- [Sprint 1 — 3D visualization prototype](sprint-1/README.md)
+- [Sprint 03 — Model foundation and project Save/Open](sprint-03/README.md)
