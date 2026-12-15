@@ -1,7 +1,7 @@
-import type { Wall } from '../model/wall'
+import type { WorkspaceGeometry } from '../model/workspace-geometry'
 
 export type ProjectSummary = { id: string; name: string; revision: number }
-type OpenProjectResponse = { project: ProjectSummary; walls: Wall[] }
+type OpenProjectResponse = WorkspaceGeometry & { project: ProjectSummary }
 
 export class ApiError extends Error {
   readonly code?: string

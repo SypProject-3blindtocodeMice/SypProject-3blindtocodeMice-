@@ -1,6 +1,6 @@
 import { Text } from '@react-three/drei'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
-import { useMemo, useRef } from 'react'
+import { Suspense, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 
 const CUBE_SCALE = 0.38
@@ -178,23 +178,26 @@ export function ViewCube({ camera }: { camera: THREE.PerspectiveCamera }) {
       >
         <boxGeometry args={[1, 1, 1]} />
       </mesh>
-      {facesWithOrientation.map((face) => (
-        <group
-          key={face.label}
-          position={face.normal.clone().multiplyScalar(0.502)}
-          quaternion={face.rotation}
-          renderOrder={1001}
-        >
-          <Text
-            fontSize={0.17}
-            color="white"
-            anchorX="center"
-            anchorY="middle"
+      {/* Loading the text font must not pause the viewport or its controls. */}
+      <Suspense fallback={null}>
+        {facesWithOrientation.map((face) => (
+          <group
+            key={face.label}
+            position={face.normal.clone().multiplyScalar(0.502)}
+            quaternion={face.rotation}
+            renderOrder={1001}
           >
-            {face.label}
-          </Text>
-        </group>
-      ))}
+            <Text
+              fontSize={0.17}
+              color="white"
+              anchorX="center"
+              anchorY="middle"
+            >
+              {face.label}
+            </Text>
+          </group>
+        ))}
+      </Suspense>
     </group>
   )
 }

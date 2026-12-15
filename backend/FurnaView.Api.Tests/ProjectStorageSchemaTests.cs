@@ -8,7 +8,7 @@ namespace FurnaView.Api.Tests;
 public sealed class ProjectStorageSchemaTests
 {
     [Fact]
-    public async Task InitialMigrationPersistsEditableWallsAndSharedAnchorIds()
+    public async Task MigratedDatabasePersistsEditableWallsAndSharedAnchorIds()
     {
         await using var connection = await OpenDatabase();
         var projectId = Guid.NewGuid();
@@ -24,7 +24,8 @@ public sealed class ProjectStorageSchemaTests
         await using (var db = ContextFor(connection))
         {
             await db.Database.MigrateAsync();
-            Assert.EndsWith("_InitialProjectStorage", Assert.Single(await db.Database.GetAppliedMigrationsAsync()));
+            Assert.Contains(await db.Database.GetAppliedMigrationsAsync(),
+                migration => migration.EndsWith("_InitialProjectStorage", StringComparison.Ordinal));
             db.Projects.AddRange(
                 new ProjectRecord { Id = projectId, Name = "Entry sketch" },
                 new ProjectRecord { Id = otherProjectId, Name = "Separate sketch" });

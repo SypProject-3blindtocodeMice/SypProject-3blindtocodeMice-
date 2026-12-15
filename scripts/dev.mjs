@@ -1,11 +1,15 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 
 const windows = process.platform === 'win32'
+const repo = new URL('../', import.meta.url)
+const apiProject = 'backend/FurnaView.Api'
 const backendEnv = loadBackendEnv()
+prepareDevelopmentDatabase(backendEnv)
+
 const commands = [
-  ['backend', 'dotnet', ['run', '--project', 'backend/FurnaView.Api', '--no-launch-profile', '--urls', 'http://localhost:5080'], backendEnv],
+  ['backend', 'dotnet', ['run', '--project', apiProject, '--no-launch-profile', '--urls', 'http://localhost:5080'], backendEnv],
   ['frontend', 'npm', ['run', 'dev', '--prefix', 'frontend']],
 ]
 
@@ -13,7 +17,7 @@ let stopping = false
 const children = commands.map(([name, command, args, env]) => {
   // Windows needs a shell to launch npm; these command strings contain no user input.
   const child = spawn(windows ? [command, ...args].join(' ') : command, windows ? [] : args, {
-    stdio: 'inherit', shell: windows, detached: !windows, env,
+    cwd: repo, stdio: 'inherit', shell: windows, detached: !windows, env,
   })
 
   child.on('error', (error) => {
@@ -29,6 +33,32 @@ const children = commands.map(([name, command, args, env]) => {
 
   return child
 })
+
+function prepareDevelopmentDatabase(env) {
+  const settings = Object.entries(env).map(([name, value]) => [name.toUpperCase(), value])
+  const customEnvironment = settings.some(([name, value]) =>
+    /^(ASPNETCORE|DOTNET)_ENVIRONMENT$/.test(name) && value && value !== 'Development')
+  const customDatabase = settings.some(([name]) =>
+    /^(?:(?:(?:ASPNETCORE|DOTNET)_)?CONNECTIONSTRINGS(?:__|:)|[A-Z]+CONNSTR_)PROJECTDATABASE$/.test(name) ||
+    /^(ASPNETCORE|DOTNET)_CONTENTROOT$/.test(name))
+  if (customEnvironment || customDatabase) {
+    console.log('Skipping automatic database migration for custom backend settings. Apply migrations explicitly before using project storage.')
+    return
+  }
+
+  console.log('Preparing the local development database…')
+  runDotnet(['tool', 'restore'], env)
+  // EF needs project metadata before its implicit build can run on a clean checkout.
+  runDotnet(['restore', apiProject], env)
+  runDotnet(['ef', 'database', 'update', '--project', apiProject, '--', '--environment', 'Development'], env)
+}
+
+function runDotnet(args, env) {
+  const result = spawnSync('dotnet', args, { cwd: repo, env, stdio: 'inherit' })
+  if (result.status === 0) return
+  console.error(`Database setup failed (${['dotnet', ...args].join(' ')}): ${result.error?.message ?? result.signal ?? `exit code ${result.status}`}. Servers were not started.`)
+  process.exit(result.status ?? 1)
+}
 
 function loadBackendEnv() {
   let local = {}
